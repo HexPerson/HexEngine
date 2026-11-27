@@ -86,6 +86,12 @@ TransitVehicleComponent::TransitVehicleComponent(HexEngine::Entity* entity, Tran
 		_yawOffsetDegrees = copy->_yawOffsetDegrees;
 		_trackHeightOffset = copy->_trackHeightOffset;
 		_halfLength = copy->_halfLength;
+		// The lines spawn their vehicles by cloning the loaded prefab, so anything
+		// not copied here is lost: every bus and train ran with no door / chime sounds.
+		_doorOpenSoundPath = copy->_doorOpenSoundPath;
+		_doorCloseSoundPath = copy->_doorCloseSoundPath;
+		_stopChimePath = copy->_stopChimePath;
+		_soundVolume = copy->_soundVolume;
 	}
 }
 
@@ -342,14 +348,24 @@ void TransitVehicleComponent::CollectDoorMeshes()
 void TransitVehicleComponent::ApplyDoorMeshes()
 {
 	CollectDoorMeshes();
-	auto* scene = GetEntity()->GetScene();
 	const float t = _doorOpen * _doorOpen * (3.0f - 2.0f * _doorOpen);
-	for (const auto& d : _doorMeshes)
+	// Door parts are looked up among THIS vehicle's children. Every carriage of
+	// every train has the same part names (SM_Train_01_Body_cube005 ...), so the
+	// old scene-wide GetEntityByName always found the first carriage's part:
+	// eight cars fought over one set of doors and the rest never visibly opened.
+	for (auto* child : GetEntity()->GetChildren())
 	{
-		const int32_t side = d.slide.x > 0.0f ? 1 : (d.slide.x < 0.0f ? -1 : 0);
-		const float k = (side == 0 || _openSide == 0 || side == _openSide) ? t : 0.0f;
-		if (auto* e = scene->GetEntityByName(d.entityName))
-			e->SetPosition(d.closedLocal + d.slide * k);
+		if (child == nullptr || child->IsPendingDeletion())
+			continue;
+		for (const auto& d : _doorMeshes)
+		{
+			if (child->GetName() != d.entityName)
+				continue;
+			const int32_t side = d.slide.x > 0.0f ? 1 : (d.slide.x < 0.0f ? -1 : 0);
+			const float k = (side == 0 || _openSide == 0 || side == _openSide) ? t : 0.0f;
+			child->SetPosition(d.closedLocal + d.slide * k);
+			break;
+		}
 	}
 }
 
@@ -889,7 +905,12 @@ void TransitVehicleComponent::PlayVehicleSound(const std::string& paths, bool po
 	}
 	if (takes.empty())
 		return;
-	auto master = SoundEffect::Create(takes[(size_t)GetRandomInt(0, (int32_t)takes.size() - 1)]);
+	// Keep each take loaded on the vehicle: creating it per play loaded and
+	// unloaded the .wav from disk on every door open / close / chime.
+	const std::string& take = takes[(size_t)GetRandomInt(0, (int32_t)takes.size() - 1)];
+	auto& master = _soundMasters[take];
+	if (master == nullptr)
+		master = SoundEffect::Create(take);
 	auto clone = master != nullptr ? master->CreatePlaybackClone() : nullptr;
 	if (clone == nullptr)
 		return;

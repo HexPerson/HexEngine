@@ -239,4 +239,14 @@ namespace HexEngine
 	// Rumble for `seconds` (0..1 motor strengths); no-op without a pad.
 	HEX_API void SetGamepadRumble(float lowFrequency, float highFrequency, float seconds);
 	HEX_API bool IsGamepadConnected();
+
+	// Player key rebinding: a physical -> logical virtual-key table applied to
+	// every keyboard KeyDown/KeyUp before it reaches listeners, binds and the
+	// game, so a game that checks 'E' keeps working when the player moved
+	// "interact" to F (SetKeyRemap('F', 'E'), SetKeyRemap('E', 0)).
+	// logicalKey 0 swallows the key. Gamepad-synthesised keys bypass it.
+	// Games clear it on shutdown so editor shortcuts are untouched.
+	HEX_API void SetKeyRemap(int32_t physicalKey, int32_t logicalKey);
+	HEX_API void ClearKeyRemaps();
+	HEX_API int32_t RemapKey(int32_t physicalKey);
 }

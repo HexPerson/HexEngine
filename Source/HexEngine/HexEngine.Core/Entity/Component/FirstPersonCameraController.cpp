@@ -28,6 +28,10 @@
 
 namespace HexEngine
 {
+	// Player options (game Options menu): invert vertical look, and tap Shift to
+	// toggle sprint instead of holding it.
+	HVar m_invertY("m_invertY", "Invert vertical mouse / right-stick look", false, false, true);
+	HVar cl_toggleSprint("cl_toggleSprint", "Sprint key toggles running instead of being held", false, false, true);
 	HVar cl_carrierDebug("cl_carrierDebug", "Log the player's moving-platform carry every physics tick", false, false, true);
 
 	HEX_COMMAND(MoveForwards)
@@ -93,6 +97,20 @@ namespace HexEngine
 	HEX_COMMAND(MoveRun)
 	{
 		auto controller = reinterpret_cast<FirstPersonCameraController*>(param);
+
+		if (cl_toggleSprint._val.b)
+		{
+			// Only the player walks with this controller: one toggle state is enough.
+			static bool s_sprintToggled = false;
+			if (!pressed)
+				return;
+			s_sprintToggled = !s_sprintToggled;
+			if (s_sprintToggled)
+				controller->AddInputFlag(MoveFlag::MoveSprint);
+			else
+				controller->RemoveInputFlag(MoveFlag::MoveSprint);
+			return;
+		}
 
 		if (pressed)
 			controller->AddInputFlag(MoveFlag::MoveSprint);
@@ -659,7 +677,7 @@ namespace HexEngine
 				}
 				if (data->MouseMove.y != 0.0f)
 				{
-					camera->SetPitch(camera->GetPitch() - data->MouseMove.y);
+					camera->SetPitch(camera->GetPitch() + (m_invertY._val.b ? data->MouseMove.y : -data->MouseMove.y));
 				}
 			}
 		}

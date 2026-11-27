@@ -70,6 +70,32 @@ namespace HexEngine
 		return g_pad.connected;
 	}
 
+	namespace
+	{
+		// 0 = identity (unmapped); otherwise logical key + 1 (so logical 0 = swallow is storable).
+		int16_t g_keyRemap[256] = {};
+		bool g_bypassKeyRemap = false;   // gamepad-synthesised keys are already logical
+	}
+
+	void SetKeyRemap(int32_t physicalKey, int32_t logicalKey)
+	{
+		if (physicalKey <= 0 || physicalKey > 255)
+			return;
+		g_keyRemap[physicalKey] = (physicalKey == logicalKey) ? 0 : (int16_t)(std::clamp(logicalKey, 0, 255) + 1);
+	}
+
+	void ClearKeyRemaps()
+	{
+		std::fill(std::begin(g_keyRemap), std::end(g_keyRemap), (int16_t)0);
+	}
+
+	int32_t RemapKey(int32_t physicalKey)
+	{
+		if (physicalKey <= 0 || physicalKey > 255 || g_keyRemap[physicalKey] == 0)
+			return physicalKey;
+		return g_keyRemap[physicalKey] - 1;
+	}
+
 	void InputSystem::Create(HWND handle)
 	{
 		_targetWnd = handle;
@@ -458,6 +484,11 @@ namespace HexEngine
 	}
 	void InputSystem::OnKeyDown(int32_t key)
 	{
+		if (!g_bypassKeyRemap)
+			key = RemapKey(key);
+		if (key == 0)
+			return;   // unbound by the player's rebinding
+
 		InputData data;
 		data.KeyDown.key = key;
 
@@ -466,6 +497,11 @@ namespace HexEngine
 
 	void InputSystem::OnKeyUp(int32_t key)
 	{
+		if (!g_bypassKeyRemap)
+			key = RemapKey(key);
+		if (key == 0)
+			return;
+
 		InputData data;
 		data.KeyUp.key = key;
 
@@ -892,7 +928,9 @@ namespace HexEngine
 				if (g_pad.held[i])
 				{
 					g_pad.held[i] = false;
+					g_bypassKeyRemap = true;
 					OnKeyUp(kPadKeys[i]);
+					g_bypassKeyRemap = false;
 				}
 		};
 		if (!active)
@@ -961,10 +999,12 @@ namespace HexEngine
 			if (want[i] == g_pad.held[i])
 				continue;
 			g_pad.held[i] = want[i];
+			g_bypassKeyRemap = true;
 			if (want[i])
 				OnKeyDown(kPadKeys[i]);
 			else
 				OnKeyUp(kPadKeys[i]);
+			g_bypassKeyRemap = false;
 		}
 
 		// Right stick -> relative mouse look (only while the game owns the mouse).

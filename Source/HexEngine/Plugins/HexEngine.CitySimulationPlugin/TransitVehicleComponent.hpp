@@ -1,4 +1,5 @@
 #pragma once
+#include <unordered_map>
 
 #include <HexEngine.Core/HexEngine.hpp>
 
@@ -148,6 +149,7 @@ private:
 	float _soundVolume = 0.8f;
 	float _lastDoorTarget = -1.0f;	// -1 = not seen yet (no sound on spawn)
 	std::vector<std::shared_ptr<HexEngine::SoundEffect>> _activeSounds;
+	std::unordered_map<std::string, std::shared_ptr<HexEngine::SoundEffect>> _soundMasters;   // loaded takes, by path
 	void PlayVehicleSound(const std::string& paths, bool positional);
 	float _stuckTime = 0.0f;
 	int32_t _reopenCount = 0;

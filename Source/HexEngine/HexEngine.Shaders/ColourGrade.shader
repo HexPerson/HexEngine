@@ -130,6 +130,31 @@
 		return (color - luminance) * g_colourGrading.saturation + luminance;
 	}
 
+	// Colour-blind assist (g_whiteBalance.w = 1 protanopia, 2 deuteranopia,
+	// 3 tritanopia): daltonize - simulate the deficiency (Machado 2009, full
+	// severity), then push the colour information that would be lost into
+	// channels the viewer can still tell apart.
+	float3 ColourBlindAssist(float3 c)
+	{
+		const int mode = (int)(g_whiteBalance.w + 0.5f);
+		if (mode <= 0)
+			return c;
+		float3x3 sim;
+		if (mode == 1)
+			sim = float3x3(0.152286f, 1.052583f, -0.204868f,  0.114503f, 0.786281f, 0.099216f,  -0.003882f, -0.048116f, 1.051998f);
+		else if (mode == 2)
+			sim = float3x3(0.367322f, 0.860646f, -0.227968f,  0.280085f, 0.672501f, 0.047413f,  -0.011820f, 0.042940f, 0.968881f);
+		else
+			sim = float3x3(1.255528f, -0.076749f, -0.178779f,  -0.078411f, 0.930809f, 0.147602f,  0.004733f, 0.691367f, 0.303900f);
+		const float3 err = c - mul(sim, c);
+		float3 shift;
+		if (mode == 3)
+			shift = float3(err.r + 0.7f * err.b, err.g + 0.7f * err.b, 0.0f);   // blue/yellow loss -> red/green
+		else
+			shift = float3(0.0f, 0.7f * err.r + err.g, 0.7f * err.r + err.b);   // red/green loss -> green/blue
+		return max(c + shift, 0.0f);
+	}
+
 	float4 ShaderMain(UIPixelInput input) : SV_Target
 	{
 		float4 colour = shaderTexture.Sample(PointSampler, input.texcoord) * input.colour;
@@ -150,6 +175,7 @@
 
 		colour.rgb = ColorGradingHueShift(colour.rgb);
 		colour.rgb = ColorGradingSaturation(colour.rgb);
+		colour.rgb = ColourBlindAssist(colour.rgb);
 
 		return max(colour, 0.0f);
 	}

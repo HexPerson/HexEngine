@@ -1643,10 +1643,14 @@ namespace HexEngine
 					// Brake: decelerate along travel.
 					applyForceAtPoint(fwdGround * (-_input.brake * _tuning.brakeAccel * _mods.brake * _wetBrakeFactor * mass), com);
 				}
-				else if (_forwardSpeed > -_tuning.reverseSpeed)
+				else if (_forwardSpeed > -std::min(_tuning.reverseSpeed, maxSpeed * 0.35f))
 				{
-					// Reverse (slower than forward).
-					applyForceAtPoint(fwdGround * (-_input.brake * _tuning.driveAccel * 0.5f * mass), com);
+					// Reverse - capped well below forward speed. It used to push at half
+					// the drive accel, but the chassis rubs the road at the AVERAGE of its
+					// low friction and the ground's (PhysX's default combine), ~2.7 m/s^2
+					// on 0.5 ground: half of a bike's 6 was ~0.3 m/s^2 net, so a bike
+					// nosed into a tree or a wall couldn't back away from it.
+					applyForceAtPoint(fwdGround * (-_input.brake * _tuning.driveAccel * _mods.accel * mass), com);
 				}
 			}
 

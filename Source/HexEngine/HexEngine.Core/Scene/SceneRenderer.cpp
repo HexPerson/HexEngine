@@ -1122,6 +1122,7 @@ namespace HexEngine
 	// neutral D65; higher = warmer image, matching the photographic slider
 	// convention) + green/magenta tint. CDL lift/gamma/gain are per-channel:
 	// gain scales, lift raises the floor, gamma bends the mids.
+	HVar r_colourBlindMode("r_colourBlindMode", "Colour-blind assist (daltonize) in the grade pass: 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia", 0, 0, 3);
 	HVar r_whiteBalanceTemp("r_whiteBalanceTemp", "White balance colour temperature in Kelvin (6500 = neutral, higher = warmer image)", 6500.0f, 1500.0f, 15000.0f);
 	HVar r_whiteBalanceTint("r_whiteBalanceTint", "White balance green-magenta tint (0 = neutral, positive = magenta)", 0.0f, -1.0f, 1.0f);
 	HVar r_cdlLift("r_cdlLift", "Colour grade lift (per-channel black offset, 0 = neutral)", math::Vector3(0.0f, 0.0f, 0.0f), math::Vector3(-0.5f, -0.5f, -0.5f), math::Vector3(0.5f, 0.5f, 0.5f));
@@ -3497,6 +3498,21 @@ namespace HexEngine
 			{
 				std::vector<TerrainCutoutBox> cutouts;
 				_currentScene->GatherTerrainCutouts(cutouts);
+				// More boxes than the shader holds: keep the ones nearest this
+				// eye (distance to the box, not its centre). A far stairwell
+				// hole is sub-pixel; collision still uses every box.
+				if ((int32_t)cutouts.size() > kMaxTerrainCutouts)
+				{
+					const math::Vector3 eye(bufferData._eyePos.x, bufferData._eyePos.y, bufferData._eyePos.z);
+					auto boxDistance = [&eye](const TerrainCutoutBox& c)
+					{
+						const float r = std::max(c.halfExtents.x, c.halfExtents.z);
+						const float dx = eye.x - c.centre.x, dz = eye.z - c.centre.z;
+						return std::max(0.0f, std::sqrt(dx * dx + dz * dz) - r);
+					};
+					std::partial_sort(cutouts.begin(), cutouts.begin() + kMaxTerrainCutouts, cutouts.end(),
+						[&](const TerrainCutoutBox& a, const TerrainCutoutBox& b) { return boxDistance(a) < boxDistance(b); });
+				}
 				const int32_t n = std::min<int32_t>((int32_t)cutouts.size(), kMaxTerrainCutouts);
 				bufferData._terrainCutoutInfo = math::Vector4((float)n, 0.0f, 0.0f, 0.0f);
 				for (int32_t i = 0; i < n; ++i)
@@ -3511,7 +3527,8 @@ namespace HexEngine
 			{
 				const math::Vector3 wb = ComputeWhiteBalanceGains(
 					r_whiteBalanceTemp._val.f32, r_whiteBalanceTint._val.f32);
-				bufferData._whiteBalance = math::Vector4(wb.x, wb.y, wb.z, 0.0f);
+				// w: colour-blind assist mode (r_colourBlindMode) - ColourGrade.shader.
+				bufferData._whiteBalance = math::Vector4(wb.x, wb.y, wb.z, (float)std::clamp(r_colourBlindMode._val.i32, 0, 3));
 				math::Vector3 lift = r_cdlLift._val.v3;
 				const math::Vector3& gamma = r_cdlGamma._val.v3;
 				math::Vector3 gain = r_cdlGain._val.v3;
