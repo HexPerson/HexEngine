@@ -4,6 +4,11 @@
 #include <HexEngine.Core/FileSystem/PrefabLoader.hpp>
 #include <HexEngine.Core/Graphics/IShader.hpp>
 #include <HexEngine.Core/Entity/Component/InteractionComponent.hpp>
+#include <HexEngine.Core/Graphics/Material.hpp>
+#include <HexEngine.Core/Graphics/MaterialLoader.hpp>
+#include <HexEngine.Core/GUI/Elements/MaterialGraphDialog.hpp>
+#include <HexEngine.Core/GUI/Elements/ConfirmDialog.hpp>
+#include <HexEngine.Core/GUI/Elements/TabView.hpp>
 #include <algorithm>
 #include <unordered_set>
 
@@ -177,8 +182,21 @@ namespace HexEditor
 		InitializeUi();
 	}
 
+	SceneView::~SceneView()
+	{
+		HexEngine::MaterialLoader::SetEditorOpenFn(nullptr);
+	}
+
 	void SceneView::InitializeUi()
 	{
+		// Every material open (inspector double-click, asset pickers, explorer)
+		// lands in a full-size graph tab rather than a small floating dialog.
+		HexEngine::MaterialLoader::SetEditorOpenFn(
+			[this](const std::shared_ptr<HexEngine::Material>& material, const fs::path& path)
+			{
+				return OpenMaterialGraphTab(material, path);
+			});
+
 		_tabView = new HexEngine::TabView(
 			this,
 			HexEngine::Point(0, kUtilityBarHeight),
@@ -572,6 +590,86 @@ namespace HexEditor
 			return nullptr;
 
 		return _tabView->AddTab(label);
+	}
+
+	HexEngine::Dialog* SceneView::OpenMaterialGraphTab(const std::shared_ptr<HexEngine::Material>& material, const fs::path& path)
+	{
+		if (_tabView == nullptr || material == nullptr)
+			return nullptr;
+
+		// Forget tabs that have been closed, then re-use one already editing
+		// this material rather than stacking duplicates.
+		const auto& tabs = _tabView->GetTabs();
+		std::erase_if(_materialGraphTabs, [&](const MaterialGraphTab& entry)
+		{
+			return entry.material.expired() ||
+				std::find(tabs.begin(), tabs.end(), entry.tab) == tabs.end() ||
+				entry.tab->WantsDeletion();
+		});
+
+		for (const auto& entry : _materialGraphTabs)
+		{
+			if (entry.material.lock() == material)
+			{
+				SetActiveWorkspaceTab(entry.tab);
+				return entry.dialog;
+			}
+		}
+
+		const wchar_t* kind = material->_hasGraphInstance ? L"Instance" : L"Material";
+		auto* tab = AddWorkspaceTab(std::format(L"{}: {}", kind, path.stem().wstring()));
+		if (tab == nullptr)
+			return nullptr;
+
+		// Tab content is positioned relative to the tab header, which sits at
+		// its own x in the strip: shift back so the graph fills the whole view.
+		const int32_t tabHeaderHeight = HexEngine::g_pEnv->GetUIManager().GetRenderer()->_style.tab_height;
+		const auto tabSize = tab->GetSize();
+		const int32_t tabOffsetX = tab->GetPosition().x;
+		auto* dialog = new HexEngine::MaterialGraphDialog(
+			tab,
+			HexEngine::Point(-tabOffsetX, tabHeaderHeight),
+			HexEngine::Point(tabSize.x, std::max(1, tabSize.y - tabHeaderHeight)),
+			std::format(L"Material Graph '{}'", path.filename().wstring()),
+			material,
+			true);
+
+		// Graph tabs can be closed (the Scene tab and other panels' tabs stay
+		// fixed). Graph edits go straight into the live material, so unsaved
+		// work has to be saved before the tab goes - closing can't undo them.
+		tab->SetClosable(true, [this, tab, dialog, name = path.filename().wstring()]()
+		{
+			if (!dialog->IsDirty())
+				return true;
+
+			HexEngine::ConfirmDialog::Options options;
+			options.confirmLabel = L"Save and close";
+			options.cancelLabel = L"Keep editing";
+			HexEngine::ConfirmDialog::Show(
+				L"Unsaved material changes",
+				std::format(L"'{}' has unsaved changes. Save them before closing the tab?", name),
+				options,
+				[this, tab, dialog](bool confirmed)
+				{
+					if (!confirmed || _tabView == nullptr)
+						return;
+
+					// The tab may have gone while the prompt was up.
+					const auto& tabs = _tabView->GetTabs();
+					if (std::find(tabs.begin(), tabs.end(), tab) == tabs.end() || tab->WantsDeletion())
+						return;
+
+					// A compile error keeps the tab open; the graph's status bar says why.
+					if (dialog->SaveAndApply())
+						_tabView->RemoveTab(tab);
+				});
+
+			return false;
+		});
+
+		_materialGraphTabs.push_back({ material, tab, dialog });
+		SetActiveWorkspaceTab(tab);
+		return dialog;
 	}
 
 	void SceneView::SetActiveWorkspaceTab(HexEngine::TabItem* tab)

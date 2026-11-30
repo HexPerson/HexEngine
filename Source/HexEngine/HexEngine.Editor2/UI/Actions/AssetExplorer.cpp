@@ -85,24 +85,7 @@ namespace HexEditor
 			if (material == nullptr)
 				return false;
 
-			auto* sceneView = g_pUIManager->GetSceneView();
-			const wchar_t* kind = material->_hasGraphInstance ? L"Instance" : L"Material";
-			auto* tab = sceneView->AddWorkspaceTab(std::format(L"{}: {}", kind, materialPath.stem().wstring()));
-			if (tab == nullptr)
-				return false;
-
-			const int32_t tabHeaderHeight = HexEngine::g_pEnv->GetUIManager().GetRenderer()->_style.tab_height;
-			const auto tabSize = tab->GetSize();
-			const int32_t tabOffsetX = tab->GetPosition().x;
-			new HexEngine::MaterialGraphDialog(
-				tab,
-				HexEngine::Point(-tabOffsetX, tabHeaderHeight),
-				HexEngine::Point(tabSize.x, std::max(1, tabSize.y - tabHeaderHeight)),
-				std::format(L"Material Graph '{}'", materialPath.filename().wstring()),
-				material,
-				true);
-			sceneView->SetActiveWorkspaceTab(tab);
-			return true;
+			return g_pUIManager->GetSceneView()->OpenMaterialGraphTab(material, materialPath) != nullptr;
 		}
 
 	}

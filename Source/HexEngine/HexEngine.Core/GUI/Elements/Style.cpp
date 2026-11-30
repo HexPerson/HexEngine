@@ -38,10 +38,12 @@ namespace HexEngine
 
 		style.groupbox_border = Palette::Line;
 
+		// Tabs: idle tabs sit in a sunken strip (tab_back); the active tab takes
+		// the body colour (back) with an accent bar (tab_highlight) on top.
 		style.tabview_back = Palette::Surface1;
-		style.tabview_tab_highlight = Palette::AccentStrong;
-		style.tabview_tab_back = Palette::Surface3;
-		style.tabview_border = Palette::Void;
+		style.tabview_tab_highlight = Palette::Accent;
+		style.tabview_tab_back = Palette::Surface0;
+		style.tabview_border = Palette::Line;
 		style.tabview_text_highlight = Palette::TextBright;
 
 		style.img_win_close = ITexture2D::Create("EngineData.Textures/UI/Close.png");
@@ -53,7 +55,7 @@ namespace HexEngine
 		style.context_back = Palette::Surface4;
 		style.context_highlight = Palette::Accent;
 
-		style.tab_height = 20;
+		style.tab_height = 24;
 
 #if 1
 		FontImportOptions fontOpts;

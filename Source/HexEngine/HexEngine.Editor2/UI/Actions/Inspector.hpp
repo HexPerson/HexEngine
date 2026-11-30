@@ -5,6 +5,11 @@
 #include <HexEngine.Core\GUI\Elements\Button.hpp>
 #include "../PrefabController.hpp"
 
+namespace HexEngine
+{
+	class SearchPopup;
+}
+
 namespace HexEditor
 {
 	class Inspector : public HexEngine::Element
@@ -82,7 +87,7 @@ namespace HexEditor
 		HexEngine::Button* _prefabOverridesBtn = nullptr;
 		HexEngine::ScrollView* _componentScroll = nullptr;
 		HexEngine::TabView* _tabs = nullptr;
-		HexEngine::ContextMenu* _addComponentContextMenu = nullptr;
+		HexEngine::SearchPopup* _addComponentPopup = nullptr;
 		HexEngine::Dialog* _prefabOverridesDialog = nullptr;
 		HexEngine::ScrollView* _prefabOverridesScroll = nullptr;
 		std::vector<PrefabOverrideRow> _prefabOverrideRows;

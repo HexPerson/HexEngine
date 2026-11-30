@@ -1,5 +1,6 @@
 
 #include "DropDown.hpp"
+#include <algorithm>
 
 namespace HexEngine
 {
@@ -34,18 +35,17 @@ namespace HexEngine
 	{
 		LineEdit::Render(renderer, w, h);
 
-		if (_hasAdjustedContextPosition == false)
+		// Keep the menu under the value box: the label column and width can
+		// change after construction (ComponentWidget aligns and stretches rows).
+		const std::wstring label = GetLabelText();
+		const int32_t column = label.empty() ? 0 : (_labelMinSize > 0 ? _labelMinSize : GetLabelWidth() + 20);
+		if (column != _contextColumn || _size.x != _contextWidth)
 		{
-			Point currentPos = _context->GetPosition();
-			currentPos.x += _labelMinSize;
+			_context->SetPosition(Point(column, _size.y));
+			_context->SetSize(Point(std::max(20, _size.x - column), _context->GetSize().y));
 
-			Point currentSize = _context->GetSize();
-			currentSize.x -= _labelMinSize;
-
-			_context->SetPosition(currentPos);
-			_context->SetSize(currentSize);
-
-			_hasAdjustedContextPosition = true;
+			_contextColumn = column;
+			_contextWidth = _size.x;
 		}
 
 		const int32_t iconSize = _size.y - 4;

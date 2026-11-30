@@ -17,6 +17,12 @@ namespace HexEngine
 {
 	namespace
 	{
+		MaterialLoader::EditorOpenFn& EditorOpenFnStorage()
+		{
+			static MaterialLoader::EditorOpenFn fn;
+			return fn;
+		}
+
 		bool TryParseMaterialJson(const std::string& data, json& outJson)
 		{
 			outJson = json::parse(data, nullptr, false, true);
@@ -508,6 +514,11 @@ namespace HexEngine
 		return nullptr;
 	}
 
+	void MaterialLoader::SetEditorOpenFn(EditorOpenFn fn)
+	{
+		EditorOpenFnStorage() = std::move(fn);
+	}
+
 	Dialog* MaterialLoader::CreateEditorDialog(const std::vector<fs::path>& paths)
 	{
 		if (paths.empty())
@@ -555,6 +566,13 @@ namespace HexEngine
 
 		if (mat)
 		{
+			// The editor opens materials as a full-size workspace tab.
+			if (const auto& openFn = EditorOpenFnStorage(); openFn)
+			{
+				if (Dialog* opened = openFn(mat, inputPath); opened != nullptr)
+					return opened;
+			}
+
 			// Graph-only authoring policy: EVERY material opens in the graph
 			// editor. Legacy standard materials are auto-promoted (and saved)
 			// by the dialog's EnsureGraphExists; graph instances open in the

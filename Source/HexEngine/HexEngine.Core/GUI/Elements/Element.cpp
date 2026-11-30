@@ -260,7 +260,14 @@ namespace HexEngine
 
 	void Element::SetLabelMinSize(int32_t minSize)
 	{
+		if (_labelMinSize == minSize)
+			return;
+
 		_labelMinSize = minSize;
+
+		// Canvas-cached elements (LineEdit and friends) would keep presenting
+		// the old label column until something else invalidated them.
+		_canvas.Redraw();
 	}
 
 	int32_t Element::GetLabelMinSize() const

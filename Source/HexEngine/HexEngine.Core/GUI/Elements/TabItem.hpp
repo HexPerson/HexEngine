@@ -32,12 +32,15 @@ namespace HexEngine
 
 	private:
 		bool IsMouseOverCloseButton() const;
+		bool IsNextTabSelected() const;
 
 		std::wstring _label;
 		bool _selected = false;
 		int32_t _tabWidth = 0;
 		bool _closable = false;
 		bool _closeHovered = false;
+		bool _hovered = false;
+		bool _nextSelected = false;
 		OnCloseFn _onClose;
 		OnSelectedChangedFn _onSelectedChanged;
 	};

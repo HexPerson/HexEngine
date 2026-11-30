@@ -17,10 +17,12 @@ namespace HexEngine
 
 		virtual int32_t GetLabelWidth() const override;
 		virtual std::wstring GetLabelText() const override;
+		virtual void SetLabelMinSize(int32_t minSize) override;
 
 	private:
 		void OnSetAxisValue(int32_t axis, LineEdit* edit, const std::wstring& value);
 		void OnSetAxisValueFloat(int32_t axis, float value);
+		void LayoutAxisBoxes();
 
 	private:
 		std::wstring _label;
@@ -29,5 +31,7 @@ namespace HexEngine
 		std::wstring _axisLabels[3];
 		InputFloat* _lineEdits[3] = { nullptr };
 		std::function<void(const math::Vector3&)> _callback;
+		int32_t _laidOutColumn = -1;	// label column / width the axis boxes were last fitted to
+		int32_t _laidOutWidth = -1;
 	};
 }
