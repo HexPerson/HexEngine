@@ -101,7 +101,7 @@ namespace HexEngine
 		Register("StaticMeshComponent", "_shadowCullingMode", Enum("Face culling when rendering into shadow maps.",
 			{ {"Invalid", -1}, {"NoCulling", 0}, {"BackFace", 1}, {"FrontFace", 2} }));
 		Register("StaticMeshComponent", "_uvScale", Desc("UV tiling multiplier [u, v]."));
-		Register("StaticMeshComponent", "_excludeFromGI", Desc("Skip this mesh in voxel GI (use for moving/transient meshes)."));
+		Register("StaticMeshComponent", "_excludeFromGI", Desc("Keep this mesh out of GI: it stops triggering ray-tracing scene rebuilds when it moves (use for moving/transient meshes; r_rtRespectGiExclude also removes it from the traced scene)."));
 		Register("Camera", "_fsrQuality", Enum("FSR upscaler quality mode.",
 			{ {"NativeAA", 0}, {"Quality", 1}, {"Balanced", 2}, {"Performance", 3}, {"UltraPerformance", 4} }));
 		Register("Camera", "_effects", Enum("Per-camera effect bits.", { {"SSR", 1} }, true));

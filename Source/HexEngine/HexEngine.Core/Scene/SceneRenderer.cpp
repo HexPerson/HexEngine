@@ -12,7 +12,6 @@
 #include "../Graphics/IIndexBuffer.hpp"
 #include "../Graphics/ISSAOProvider.hpp"
 #include "../Graphics/GpuProfiler.hpp"
-#include "../Graphics/DiffuseGIAOProvider.hpp"
 #include "../Graphics/AtmosphereLUTs.hpp"
 #include "../Graphics/VolumetricScattering.hpp"
 #include "../Graphics/ShadowMap.hpp"
@@ -413,7 +412,7 @@ namespace HexEngine
 	// environment term, then RenderSSR blends its reflection additively onto
 	// beauty. Where a ray hit, the pixel got both and was double-bright. Where it
 	// missed it got environment but no screen data - and the specular miss path
-	// returned the voxel-GI cone trace, which is black whenever GI is off, so a
+	// returned the GI fallback, which is black whenever GI is off, so a
 	// floor ray aimed at a window pane (transparent glass never writes the opaque
 	// gbuffer, so the ray finds nothing) left the pane black in the reflection.
 	//
@@ -649,30 +648,6 @@ namespace HexEngine
 	// render target and each downsampled face; this file dumps the beauty/gbuffer
 	// they came from, so one run covers the whole chain.
 	extern HVar r_iblProbeDumpCapture;
-
-	// Declared in DiffuseGI.cpp.
-	extern HVar r_giEnable;
-
-	// Structural GI compose: give GI ownership of part of the ambient budget
-	// instead of stacking it as a third additive fill on top of the flat
-	// albedo*ambientLight ambient + the IBL sky diffuse (both of which already
-	// fill shadows, leaving GI's small add invisible - and auto-exposure then
-	// normalizes away what remains). Handoff: the deferred pass DROPS this
-	// fraction of the flat ambient when GI is on; GI's composite replaces it
-	// with structured bounce. SkyOcclusion: the remaining flat ambient and the
-	// sky SH diffuse are darkened by the GI voxel occlusion (bilateral-blurred
-	// AO, t22), so interiors/underpasses lose sky light they cannot see.
-	// Darkening survives exposure adaptation; a flat additive lift does not.
-	HVar r_giAmbientHandoff("r_giAmbientHandoff", "Fraction of the flat ambient handed to GI when GI is enabled (0 = legacy stacked-ambient behaviour)", 0.65f, 0.0f, 1.0f);
-	HVar r_giSkyOcclusion("r_giSkyOcclusion", "GI-occlusion strength on the flat ambient + IBL sky diffuse (darkens sky-blocked areas)", 0.6f, 0.0f, 1.0f);
-	// The environment SPECULAR term has no occlusion either - indoors every
-	// matte surface reflects full sky (the blue wash in window rooms). Occlude
-	// the env-spec FALLBACK by the same GI voxel AO, in whichever pass owns it
-	// (deferred, or the SSR resolve's (1-confidence) fallback). The screen-
-	// traced SSR part is real scene light and stays untouched, and the
-	// resolve's energy-conservation subtraction is scaled to match the reduced
-	// addition so the base layer never loses more than the env term added.
-	HVar r_giSpecOcclusion("r_giSpecOcclusion", "GI-occlusion strength on the environment specular fallback (kills the indoor sky-reflection wash)", 0.6f, 0.0f, 1.0f);
 
 	// Re-bake every probe in the scene. A probe only requests a capture on
 	// deserialize, so without this the sole way to retry one is to reload the
@@ -1333,7 +1308,6 @@ namespace HexEngine
 	{
 		std::unique_lock lock(_lock);
 
-		_diffuseGi.Destroy();
 		_ddgi.Destroy();
 		GpuProfiler::Get().Shutdown();
 		_clusteredLights.Destroy();
@@ -1936,7 +1910,6 @@ namespace HexEngine
 
 
 		_taa.Create(_beautyRT);
-		_diffuseGi.Create(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 
 		// _denoiserProvider may be null if NRD's plugin self-rejected (e.g. running under a
 		// non-D3D11 backend, or the plugin DLL just isn't installed). The denoise pass below
@@ -3597,30 +3570,15 @@ namespace HexEngine
 				r_lensFlareDispersal._val.f32,
 				r_lensStreak._val.f32 * lensAirAmount);
 
-			// GI ambient-ownership compose. Main camera only: the GI blurred-AO
-			// texture is main-view screen space, so a probe-capture face or
-			// secondary camera must neither sample it nor hand off ambient it
-			// will never get back (GI's composite doesn't run for captures).
-			// The blurred AO exists from the first GI frame onward; null means
-			// GI hasn't produced one yet (or is off) - both flags collapse to 0
-			// and the deferred pass behaves exactly as before this change.
-			// DDGI owns indirect diffuse (decided by last frame's successful
-			// update): the deferred pass hands off ALL flat ambient (x = 1) and
-			// reads no voxel AO; the sky SH fill is zeroed below - the probes
-			// carry the sky through their ray misses.
+			// GI ambient ownership. DDGI owns indirect diffuse (decided by last
+			// frame's successful update): the deferred pass hands off ALL flat
+			// ambient (x = 1) and the sky SH fill is zeroed below - the probes
+			// carry the sky through their ray misses. Without DDGI (off, not
+			// ready yet, captures) the flat ambient stays (x = 0). .yzw are
+			// unused since the voxel GI's occlusion terms were retired; the
+			// cbuffer layout is kept.
 			const bool ddgiOwnsGi = _ddgi.IsActive();
-			_giComposeActive =
-				!ddgiOwnsGi &&
-				r_giEnable._val.b &&
-				_currentScene != nullptr && _currentCamera != nullptr &&
-				_currentCamera == _currentScene->GetMainCamera() &&
-				!_currentCamera->IsEnvironmentCapture() &&
-				_diffuseGi.GetBlurredAOTexture() != nullptr;
-			bufferData._giComposeParams = math::Vector4(
-				ddgiOwnsGi ? 1.0f : (_giComposeActive ? r_giAmbientHandoff._val.f32 : 0.0f),
-				r_giSkyOcclusion._val.f32,
-				_giComposeActive ? 1.0f : 0.0f,
-				r_giSpecOcclusion._val.f32);
+			bufferData._giComposeParams = math::Vector4(ddgiOwnsGi ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 			bufferData._pbrEnergyFix = r_pbrEnergyFix._val.b ? 1.0f : 0.0f;
 
 			// Transparent-surface atmosphere: which volumes RenderTransparent will
@@ -3658,7 +3616,7 @@ namespace HexEngine
 			// Who owns environment specular this frame. Deferred.shader reads this
 			// to decide whether to add the term; SSR.shader reads it to decide
 			// whether a specular miss returns nothing (so SSRResolve can fill it
-			// with environment) or falls back to the voxel-GI cone trace.
+			// with environment) or falls back to GI (DDGI probes).
 			bufferData._iblComposeParams = math::Vector4(
 				ShouldComposeEnvSpecularInResolve() ? 1.0f : 0.0f,
 				r_ssrEnergyConserve._val.b ? 1.0f : 0.0f,
@@ -4063,8 +4021,7 @@ namespace HexEngine
 		// keeping the slot state clean avoids surprises for future code).
 		// Reset the implicit-slot counter too: the slotted SetTexture2D
 		// calls above left it at 2, which would cause any downstream
-		// slotless PS SRV binds to start at slot 2 instead of slot 0 -
-		// the same pattern that DiffuseGIAOProvider explicitly handles.
+		// slotless PS SRV binds to start at slot 2 instead of slot 0.
 		if (g_pEnv->_atmosphereLUTs != nullptr)
 		{
 			g_pEnv->_graphicsDevice->SetTexture2D(0, nullptr);
@@ -4987,20 +4944,6 @@ namespace HexEngine
 					nullptr/*_gbuffer.GetNormal()*/,
 					_beautyRT);
 			}
-			// Sibling GI-AO pass: only runs when a plugin SSAO is loaded
-			// AND r_useGIAO is set. Reads DiffuseGI's bilateral-blurred AO
-			// target (produced by RenderDiffuseGI() below, so we're sampling
-			// the previous frame's result - acceptable given GI's own
-			// temporal accumulation; avoids a costly restructure of the
-			// render order just for one frame of latency).
-			if (r_useGIAO._val.b && g_pEnv->_giAOProvider != nullptr && !_ddgi.IsActive())
-			{
-				g_pEnv->_giAOProvider->ApplyAmbientOcclusion(
-					_currentCamera,
-					_gbuffer.GetDepthBuffer(),
-					nullptr/*_gbuffer.GetNormal()*/,
-					_beautyRT);
-			}
 
 			//_gbuffer.GetDiffuse()->CopyTo(_compositionRT);
 
@@ -5271,15 +5214,11 @@ namespace HexEngine
 		}
 		else
 		{
-			g_pEnv->_ssaoProvider->ApplyAmbientOcclusion(
-				_currentCamera,
-				_gbuffer.GetDepthBuffer(),
-				nullptr/*_gbuffer.GetNormal()*/,
-				_beautyRT);
-			// Mirror the other call site's r_useGIAO sibling pass.
-			if (r_useGIAO._val.b && g_pEnv->_giAOProvider != nullptr && !_ddgi.IsActive())
+			// No provider without the SSAO plugin (there is no in-engine
+			// fallback since the voxel GI's AO went with it).
+			if (g_pEnv->_ssaoProvider)
 			{
-				g_pEnv->_giAOProvider->ApplyAmbientOcclusion(
+				g_pEnv->_ssaoProvider->ApplyAmbientOcclusion(
 					_currentCamera,
 					_gbuffer.GetDepthBuffer(),
 					nullptr/*_gbuffer.GetNormal()*/,
@@ -5880,24 +5819,9 @@ namespace HexEngine
 		if (mainView)
 			GpuProfiler::Get().NewFrame();
 
-		// DDGI replaces the voxel GI while r_ddgi is on (docs/rendering/
-		// ddgi-plan.md). Captures and secondary cameras get neither: the
-		// probes are main-view state, like the voxel field before them.
-		if (!r_ddgi._val.b)
-		{
-			GPU_SCOPE("VoxelGI");
-			_diffuseGi.Update(_currentScene, _currentCamera);
-			_diffuseGi.Render(_currentScene, _currentCamera, _gbuffer, _beautyRT);
-			// Lit-scene feedback AFTER the GI composite: the beauty target now
-			// holds direct lighting + GI, so next update's injection sees the
-			// full lit result (which is what makes the feedback multi-bounce).
-			// Main camera only - capture passes must not scatter their views
-			// into the shared voxel field.
-			if (_currentCamera != nullptr && !_currentCamera->IsEnvironmentCapture())
-			{
-				_diffuseGi.DispatchScreenFeedback(_beautyRT, _gbuffer.GetPosition(), _gbuffer.GetNormal());
-			}
-		}
+		// Indirect diffuse is DDGI's (docs/rendering/ddgi-plan.md; the voxel
+		// GI it replaced was retired). Captures and secondary cameras get
+		// none: the probes are main-view state.
 		if (mainView && DDGI::WantsRayTracing())
 		{
 			_ddgi.Render(_currentScene, _currentCamera, _gbuffer, _beautyRT, _iblSkySH);
@@ -6012,12 +5936,6 @@ namespace HexEngine
 				// t21 = DFG table (P1-B). Null until the first frame generates it,
 				// which the shader detects and falls back to the analytic fit for.
 				g_pEnv->_graphicsDevice->SetTexture2D(21, _dfgLut);
-				// t22 = GI bilateral-blurred voxel-occlusion AO (previous frame -
-				// GI renders after this pass). Drives the ambient hand-off + sky
-				// occlusion in the GI-compose block; g_giComposeParams.z gates
-				// the sample, so null here is safe and means "compose inactive".
-				g_pEnv->_graphicsDevice->SetTexture2D(22,
-					_giComposeActive ? _diffuseGi.GetBlurredAOTexture() : nullptr);
 				// DDGI probes (t56-64, b8, previous frame's probes): sky
 				// visibility for the env-spec occlusion; nulls b8 when inactive.
 				_ddgi.BindForReflectionPS();
@@ -7029,10 +6947,6 @@ namespace HexEngine
 		// instead of the opaque depth behind them. Safe here: transparency has
 		// drawn and the current render target has no DSV bound.
 		graphics->SetTexture2D(7, _gbuffer.GetDepthBuffer());
-		// t8 = GI blurred voxel AO for the beyond-range ambient occlusion
-		// (g_giComposeParams.z gates the sample; null is safe).
-		graphics->SetTexture2D(8,
-			_giComposeActive ? _diffuseGi.GetBlurredAOTexture() : nullptr);
 
 		guiRenderer->FullScreenTexturedQuad(nullptr, _volumetricScatterApplyShader.get());
 		guiRenderer->EndFrame();
@@ -7473,12 +7387,6 @@ namespace HexEngine
 			g_pEnv->_graphicsDevice->SetTexture2D(g_pEnv->_atmosphereLUTs != nullptr ? g_pEnv->_atmosphereLUTs->GetSkyViewLUT() : nullptr);
 			g_pEnv->_graphicsDevice->SetTexture2D(_gbuffer.GetDepthBuffer());
 			g_pEnv->_graphicsDevice->SetConstantBufferPS(6, g_pEnv->_atmosphereLUTs != nullptr ? g_pEnv->_atmosphereLUTs->GetSkyRenderCBuffer() : nullptr);
-			// t22 = GI blurred voxel AO: PostFog scales its (entirely sky/sun/
-			// ambient-derived) fog factor down where the voxel field says the
-			// pixel is enclosed. Explicit slot, above the auto-counter range;
-			// g_giComposeParams.z gates the sample so null is safe.
-			g_pEnv->_graphicsDevice->SetTexture2D(22,
-				_giComposeActive ? _diffuseGi.GetBlurredAOTexture() : nullptr);
 			guiRenderer->FullScreenTexturedQuad(nullptr, _fogEffect.get());
 			g_pEnv->_graphicsDevice->SetConstantBufferPS(6, nullptr);
 
@@ -8303,32 +8211,14 @@ namespace HexEngine
 			g_pEnv->_graphicsDevice->SetTexture2D(_ssrHistory);
 			g_pEnv->_graphicsDevice->SetTexture2D(_gbuffer.GetVelocity());
 
-			// Bind voxel GI clipmaps + GIConstants (b4) so SSR can fall back to GI on miss.
-			// Continues from slot t9 (gbuffer=0-4, beauty=5, noise=6, history=7, velocity=8).
-			//
-			// Critically: only bind when GI is actually enabled. DiffuseGI::Update/Render both
-			// early-return when r_giEnable is false, so the voxel textures freeze at whatever
-			// state they had when GI was last on - including any bright/saturated patches that
-			// were accumulating at that moment. If we kept binding them here, SSR's fallback
-			// would keep sampling that stale data forever and produce a persistent coloured
-			// blowout on terrain/walls even after the user disabled GI. By skipping the bind
-			// the SSR shader sees unbound voxel SRVs which sample as black, so the GI fallback
-			// path naturally returns zero contribution.
-			HVar* giEnableVar = g_pEnv->_commandManager->FindHVar("r_giEnable");
-			const bool giEnabled = (giEnableVar != nullptr) ? giEnableVar->_val.b : true;
-			if (giEnabled)
-			{
-				_diffuseGi.BindVoxelsForReflection();
-			}
 			// DDGI probes for the SSR miss fallback (GiFallbackRadiance); while
-			// DDGI is inactive this nulls b8 so the shader takes the voxel path.
+			// DDGI is inactive this nulls b8 and the fallback contributes nothing.
 			_ddgi.BindForReflectionPS();
 
 			// Sky-view LUT at t21 = the environment fallback for specular rays that find
-			// nothing. Bound with an EXPLICIT slot rather than the auto-slot counter,
-			// because the GI bind above is conditional: on the auto path this would land at
-			// t9 whenever GI is off and get read as voxel radiance. The explicit setter also
-			// leaves the counter at slot+1, and nothing binds after it in this pass.
+			// nothing. Bound with an EXPLICIT slot so it can't drift with the auto-slot
+			// counter. The explicit setter also leaves the counter at slot+1, and nothing
+			// binds after it in this pass.
 			// A null bind reads as black, which degrades to the old no-fallback behaviour.
 			g_pEnv->_graphicsDevice->SetTexture2D(21,
 				g_pEnv->_atmosphereLUTs != nullptr ? g_pEnv->_atmosphereLUTs->GetSkyViewLUT() : nullptr);
@@ -8474,10 +8364,6 @@ namespace HexEngine
 			g_pEnv->_graphicsDevice->SetTexture2D(17,
 				_activeProbe2 != nullptr ? _activeProbe2->GetEnvAtlas() : nullptr);
 			g_pEnv->_graphicsDevice->SetTexture2D(21, _dfgLut);
-			// t22 = GI blurred voxel AO for the env-spec fallback occlusion
-			// (same register + gating as the deferred pass; z flag guards it).
-			g_pEnv->_graphicsDevice->SetTexture2D(22,
-				_giComposeActive ? _diffuseGi.GetBlurredAOTexture() : nullptr);
 			// DDGI probes (t56-64, b8): their sky visibility occludes the env
 			// specular while DDGI owns GI; nulls b8 (= no-op) otherwise.
 			_ddgi.BindForReflectionPS();

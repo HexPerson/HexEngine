@@ -149,7 +149,6 @@
     <ClCompile Include="Math\Bezier.cpp" />
     <ClCompile Include="Math\FloatMath.cpp" />
     <ClCompile Include="Graphics\IInputLayout.cpp" />
-    <ClCompile Include="Scene\DiffuseGI.cpp" />
     <ClCompile Include="Scene\DDGI.cpp" />
     <ClCompile Include="Scene\RtScene.cpp" />
     <ClCompile Include="Graphics\GpuProfiler.cpp" />
@@ -174,7 +173,6 @@
     <ClCompile Include="Entity\Component\TerrainCutout.cpp" />
     <ClCompile Include="Entity\Component\PlayerStartComponent.cpp" />
     <ClCompile Include="FileSystem\MemoryFile.cpp" />
-    <ClCompile Include="Graphics\DiffuseGIAOProvider.cpp" />
     <ClCompile Include="Graphics\AtmosphereLUTs.cpp" />
     <ClCompile Include="Graphics\VolumetricScattering.cpp" />
   </ItemGroup>
@@ -371,7 +369,6 @@
     <ClInclude Include="Reflection\GUID.hpp" />
     <ClInclude Include="Reflection\IObject.hpp" />
     <ClInclude Include="Required.hpp" />
-    <ClInclude Include="Scene\DiffuseGI.hpp" />
     <ClInclude Include="Scene\DDGI.hpp" />
     <ClInclude Include="Scene\RtScene.hpp" />
     <ClInclude Include="Graphics\GpuProfiler.hpp" />
@@ -402,7 +399,6 @@
     <ClInclude Include="Entity\Component\TerrainCutout.hpp" />
     <ClInclude Include="Entity\Component\PlayerStartComponent.hpp" />
     <ClInclude Include="FileSystem\MemoryFile.hpp" />
-    <ClInclude Include="Graphics\DiffuseGIAOProvider.hpp" />
     <ClInclude Include="Graphics\AtmosphereLUTs.hpp" />
     <ClInclude Include="Graphics\VolumetricScattering.hpp" />
     <ClInclude Include="Steam\ISteamworksProvider.hpp" />

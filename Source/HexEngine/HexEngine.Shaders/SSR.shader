@@ -44,20 +44,7 @@
 	Texture2D g_historyTexture : register(t7);
 	Texture2D g_velocityTexture : register(t8);
 
-	// Voxel GI clipmaps (radiance/opacity/albedo per clipmap, 4 clipmaps).
-	// Layout must match DiffuseGI::BindVoxelsForReflection().
-	Texture3D g_voxelRadianceTex0 : register(t9);
-	Texture3D g_voxelOpacityTex0  : register(t10);
-	Texture3D g_voxelAlbedoTex0   : register(t11);
-	Texture3D g_voxelRadianceTex1 : register(t12);
-	Texture3D g_voxelOpacityTex1  : register(t13);
-	Texture3D g_voxelAlbedoTex1   : register(t14);
-	Texture3D g_voxelRadianceTex2 : register(t15);
-	Texture3D g_voxelOpacityTex2  : register(t16);
-	Texture3D g_voxelAlbedoTex2   : register(t17);
-	Texture3D g_voxelRadianceTex3 : register(t18);
-	Texture3D g_voxelOpacityTex3  : register(t19);
-	Texture3D g_voxelAlbedoTex3   : register(t20);
+	// t9..t20 are free (they held the retired voxel GI's clipmaps).
 
 	// Environment atlases for the specular miss path. t21 is the sky-view LUT
 	// (bound explicitly by RenderSSR), so these start at t22. Null binds read as
@@ -70,27 +57,6 @@
 	SamplerComparisonState g_cmpSampler : register(s1);
 	SamplerState g_pointSampler : register(s2);
 	SamplerState g_linearSampler : register(s4);
-
-	// Mirrors DiffuseGI::GIConstants. Only the fields SSR needs are used; the rest are kept
-	// in layout so the constant buffer reads correctly.
-	cbuffer GIConstants : register(b4)
-	{
-		float4 g_clipCenterExtent[4];
-		float4 g_clipPreviousCenterExtent[4];
-		float4 g_clipVoxelInfo[4];
-		float4 g_giParams0;
-		float4 g_giParams1;
-		float4 g_giParams2;
-		float4 g_giParams3;
-		float4 g_giParams4;
-		float4 g_giParams5;
-		float4 g_giParams6;
-		float4 g_giParams7;
-		float4 g_giParams8;
-		float4 g_giParams9;
-		float4 g_giParams10;
-		float4 g_giParams11;
-	};
 
 	static const float PI = 3.1415926f;
 
@@ -161,38 +127,6 @@
 		return worldDir;
 	}
 
-	bool IsInsideUnit(float3 uvw)
-	{
-		return all(uvw >= 0.0f.xxx) && all(uvw <= 1.0f.xxx);
-	}
-
-	float4 SampleVoxelRadianceClip(uint clipIdx, float3 uvw)
-	{
-		switch (clipIdx)
-		{
-		case 0: return g_voxelRadianceTex0.SampleLevel(g_linearSampler, uvw, 0.0f);
-		case 1: return g_voxelRadianceTex1.SampleLevel(g_linearSampler, uvw, 0.0f);
-		case 2: return g_voxelRadianceTex2.SampleLevel(g_linearSampler, uvw, 0.0f);
-		default: return g_voxelRadianceTex3.SampleLevel(g_linearSampler, uvw, 0.0f);
-		}
-	}
-
-	float SampleVoxelOpacityClip(uint clipIdx, float3 uvw)
-	{
-		switch (clipIdx)
-		{
-		case 0: return g_voxelOpacityTex0.SampleLevel(g_linearSampler, uvw, 0.0f).r;
-		case 1: return g_voxelOpacityTex1.SampleLevel(g_linearSampler, uvw, 0.0f).r;
-		case 2: return g_voxelOpacityTex2.SampleLevel(g_linearSampler, uvw, 0.0f).r;
-		default: return g_voxelOpacityTex3.SampleLevel(g_linearSampler, uvw, 0.0f).r;
-		}
-	}
-
-	// Tiny cone trace along rayDir using the voxel clipmaps for a fallback "indirect bounce"
-	// in directions where SSR didn't find a screen-space hit. Steps until the voxel field becomes
-	// opaque or we leave all clipmaps.
-	float3 ConeTraceVoxelGI(float3 originWs, float3 rayDir, out float traceDistance);
-
 	// Ray-traced reflection fallback. SSR can only reflect what is on screen;
 	// a ray that leaves the screen, or runs behind something, used to fall
 	// straight to the blurry environment atlas (a room-average probe or the
@@ -242,13 +176,14 @@
 		return true;
 	}
 
-	// Off-screen / missed-ray radiance. With DDGI active the voxel field is
-	// not updated (frozen), so use the probes' irradiance around the ray
-	// direction instead - a blurry but correct-energy stand-in for the
-	// radiance arriving along it.
+	// Off-screen / missed-ray radiance: the DDGI probes' irradiance around the
+	// ray direction - a blurry but correct-energy stand-in for the radiance
+	// arriving along it. Without DDGI (off, or not ready yet) there is no GI
+	// to fall back to and the ray contributes nothing.
 	// surfacePos / surfaceNormal: the reflecting pixel (DDGI biases and
 	// weights its probes with the real surface normal and view vector, and
-	// reads them along rayDir); originWs: the voxel cone's start point.
+	// reads them along rayDir). originWs is unused (it was the retired voxel
+	// GI's cone start); kept so the call sites stay unchanged.
 	float3 GiFallbackRadiance(float3 originWs, float3 surfacePos, float3 surfaceNormal, float3 rayDir, out float traceDistance)
 	{
 		if (g_ddgiCascade[0].dims.w > 0)
@@ -256,56 +191,8 @@
 			traceDistance = 8.0f;
 			return DdgiSampleDirectional4(surfacePos, surfaceNormal, normalize(g_eyePos.xyz - surfacePos), rayDir).rgb;
 		}
-		return ConeTraceVoxelGI(originWs, rayDir, traceDistance);
-	}
-
-	float3 ConeTraceVoxelGI(float3 originWs, float3 rayDir, out float traceDistance)
-	{
 		traceDistance = 0.0f;
-
-		float3 accumRadiance = 0.0f.xxx;
-		float transmittance = 1.0f;
-
-		// Use the finest clipmap's voxel size as the base step, fall back to a metre-ish step
-		// if the constants haven't been populated yet.
-		const float voxelSize = max(g_clipVoxelInfo[0].x, 0.5f);
-		const float startOffset = voxelSize * 1.5f;
-
-		const uint stepCount = 12;
-		[loop]
-		for (uint s = 0; s < stepCount; ++s)
-		{
-			// Step length grows geometrically so the trace covers far clipmaps cheaply.
-			const float t = startOffset + voxelSize * (1.0f + (float)s * 1.5f);
-			const float3 samplePos = originWs + rayDir * t;
-			traceDistance = t;
-
-			bool sampled = false;
-			[unroll]
-			for (uint i = 0; i < 4; ++i)
-			{
-				const float3 clipCenter = g_clipCenterExtent[i].xyz;
-				const float clipExtent = max(g_clipCenterExtent[i].w, 1e-3f);
-				const float3 uvw = ((samplePos - clipCenter) / (clipExtent * 2.0f)) + 0.5f;
-				if (!IsInsideUnit(uvw))
-					continue;
-
-				const float4 voxel = SampleVoxelRadianceClip(i, uvw);
-				const float opacity = (g_giParams2.w > 0.5f) ? voxel.a : SampleVoxelOpacityClip(i, uvw);
-				accumRadiance += voxel.rgb * transmittance;
-				transmittance *= saturate(1.0f - opacity);
-				sampled = true;
-				break;
-			}
-
-			if (!sampled)
-				break; // left all clipmaps - nothing more to gather
-
-			if (transmittance < 0.05f)
-				break;
-		}
-
-		return accumRadiance * max(g_giParams0.x, 0.0f);
+		return 0.0f.xxx;
 	}
 
 	struct HitResult
@@ -434,8 +321,8 @@
 			const float2 fragNDC = fragClip.xy * 0.5f + 0.5f;
 			const float2 fragTex = float2(fragNDC.x, 1.0f - fragNDC.y);
 
-			// Off-screen: stop marching and skip the last-tex fallback entirely. The pure
-			// voxel-GI cone trace path will handle directional radiance for these rays.
+			// Off-screen: stop marching and skip the last-tex fallback entirely. The miss
+			// path (ray-traced / DDGI fallback) handles directional radiance for these rays.
 			if (any(fragTex < 0.0f) || any(fragTex > 1.0f))
 			{
 				exitedScreen = true;
@@ -563,7 +450,7 @@
 		// No real screen-space hit. Only use the water.shader last-in-screen-tex fallback when
 		// the loop exhausted INSIDE the screen (i.e. the ray was still progressing across valid
 		// geometry but ran out of step budget). For rays that exited screen, leave didFallback
-		// false and rely on the pure voxel-GI cone trace in GetReflection - that direction is
+		// false and rely on the miss fallback in GetReflection - that direction is
 		// genuinely "outside what we can see", so the last in-screen tex is meaningless and
 		// would produce the stripe artifact along surfaces whose reflections all exit the same
 		// screen edge.
@@ -896,7 +783,7 @@
 		// Which path produced the result, for r_ssrDebugSkyHits:
 		//   0 = real screen-space hit
 		//   1 = environment fill (the march found nothing)
-		//   2 = in-screen loop exhaustion / voxel-GI fallback
+		//   2 = in-screen loop exhaustion / DDGI fallback
 		out float pathId,
 		// Screen-space position the ray actually resolved to, for
 		// r_ssrDebugSkyHits 3. "It hit something" and "it hit the thing you
@@ -909,20 +796,20 @@
 		hitDistance = 0.0f;
 
 		// Diffuse path: stochastic single-direction hemisphere raymarch contributing ONLY
-		// the screen-space DELTA over DiffuseGI's voxel-cone baseline.
+		// the screen-space DELTA over the GI baseline (DDGI's probes in that direction).
 		//
-		// Why a delta and not a full hemisphere integral: DiffuseGI runs immediately before
-		// SSR and writes a hemisphere-integrated voxel-GI value to beauty for every diffuse
+		// Why a delta and not a full hemisphere integral: the GI composite runs before SSR
+		// and writes hemisphere-integrated indirect light to beauty for every diffuse
 		// pixel. SSR is additively composited onto beauty (SceneRenderer::RenderSSR), so any
-		// full re-integration of the voxel hemisphere here would literally double-count GI -
-		// which is exactly what blew matte surfaces out in the previous version. Instead we
+		// full re-integration of the hemisphere here would literally double-count GI -
+		// which is exactly what blew matte surfaces out in an earlier version. Instead we
 		// fire one screen-space ray per pixel per frame in a random hemisphere direction and
-		// add (screenHit - voxelBaselineInSameDirection) when there is a true screen hit:
-		//   - When voxel already had a good estimate for that direction, delta ~= 0.
-		//   - When the screen sees something sharper/brighter than the voxel approximated
-		//     (high-freq lit geometry that doesn't fit the clipmap resolution), the delta
-		//     contributes that extra detail on top of GI.
-		// Clamped non-negative so we never punch dark holes in GI when the voxel happened
+		// add (screenHit - giBaselineInSameDirection) when there is a true screen hit:
+		//   - When GI already had a good estimate for that direction, delta ~= 0.
+		//   - When the screen sees something sharper/brighter than the probes approximated
+		//     (high-freq lit geometry finer than the probe grid), the delta contributes
+		//     that extra detail on top of GI.
+		// Clamped non-negative so we never punch dark holes in GI when the probes happened
 		// to over-estimate that direction.
 		//
 		// Single-sample-per-pixel variance is denoised by NRD's diffuse channel; many pixels
@@ -954,19 +841,19 @@
 			// surfaces.
 			if (hit.didHit && !hit.didFallback)
 			{
-				// Voxel-GI cone in the same direction = the baseline DiffuseGI's cone trace
-				// already added to beauty. Subtract so we only contribute the screen-space
-				// delta. Clamp non-negative.
-				float voxelTraceDist;
-				const float3 voxelBaseline = GiFallbackRadiance(worldPos + worldNormal * 0.25f, worldPos, worldNormal, diffuseDir, voxelTraceDist);
-				const float3 delta = max(0.0f.xxx, hit.colour  - voxelBaseline);
+				// GI in the same direction = the baseline the GI composite already added
+				// to beauty. Subtract so we only contribute the screen-space delta. Clamp
+				// non-negative.
+				float giTraceDist;
+				const float3 giBaseline = GiFallbackRadiance(worldPos + worldNormal * 0.25f, worldPos, worldNormal, diffuseDir, giTraceDist);
+				const float3 delta = max(0.0f.xxx, hit.colour  - giBaseline);
 
 				hitDistance = max(hit.hitDistance, 1.0f);
 				return float4(delta * NdotL, 1.0f);
 			}
 
-			// Miss (off-screen exit or pure no-hit): contribute nothing. DiffuseGI already
-			// covered this direction at low frequency; the voxel cone-trace fallback that the
+			// Miss (off-screen exit or pure no-hit): contribute nothing. GI already
+			// covered this direction at low frequency; the GI fallback that the
 			// specular path uses is redundant here and would re-introduce the double-count.
 			hitDistance = 4.0f;
 			return float4(0.0f.xxx, 1.0f);
@@ -1082,10 +969,9 @@
 		// This is the case that rendered window panes black in the floor's
 		// reflection: transparent glass never writes the opaque gbuffer, so a
 		// floor ray aimed at a pane marches straight through and finds nothing,
-		// and the voxel cone trace below returns black whenever GI is off (which
-		// is also when its clipmaps are deliberately left unbound - see
-		// RenderSSR). Environment is a far better estimate of "what is off-screen
-		// in this direction" than a cone trace of a possibly-empty clipmap.
+		// and the GI fallback below returns black whenever GI is off.
+		// Environment is a far better estimate of "what is off-screen in this
+		// direction" than an empty GI fallback.
 		//
 		// Emitting it HERE rather than in the resolve is what kills the
 		// silhouettes. The resolve version gated environment on a confidence mask
@@ -1187,11 +1073,10 @@
 			return float4(env, 1.0f);
 		}
 
-		// Miss path - cone-trace the voxel GI clipmaps in the ray direction for an indirect-
-		// bounce fallback.
+		// Miss path - GI (DDGI probes) in the ray direction as an indirect-bounce fallback.
 		//
 		// Previously, when the raymarch loop exhausted INSIDE the screen (hit.didFallback=true),
-		// we blended 65% lastInScreenTex beauty with 35% voxel GI. The intent was to keep some
+		// we blended 65% lastInScreenTex beauty with 35% GI. The intent was to keep some
 		// "screen-space hit information when it's available" - but lastInScreenTex is only
 		// meaningful when the ray was close to a real hit (e.g. ran out of refinement budget).
 		// When the ray ran its full step budget through empty space (e.g. a road pixel
@@ -1203,8 +1088,8 @@
 		//
 		// The diffuse path explicitly skips didFallback for this exact reason
 		// (RaymarchReflection comment also flags the "long stripe artifact"). Specular must
-		// do the same: hand off to the voxel GI cone trace uniformly for any non-real-hit case.
-		// The cone trace is a genuine directional radiance estimate from the same ray direction,
+		// do the same: hand off to the GI fallback uniformly for any non-real-hit case.
+		// The probes give a genuine directional radiance estimate for the same ray direction,
 		// which is the right answer for "no screen-space hit found".
 		float traceDistance = 0.0f;
 		const float3 giRadiance = GiFallbackRadiance(worldPos + worldNormal * 0.25f, worldPos, worldNormal, rayDir, traceDistance);
@@ -1269,7 +1154,7 @@
 		const float metalness = pixelSpecular.r;
 		const float3 diffuseSurfaceColour = saturate(pixelDiffuse.rgb);
 
-		// Skip SSR for sky pixels and pure-matte surfaces. Voxel GI already handles indirect
+		// Skip SSR for sky pixels and pure-matte surfaces. GI already handles indirect
 		// lighting for matte surfaces; firing diffuse SSR rays on every matte pixel produces
 		// variance that NRD can't fully smooth and would just stamp texture detail back over GI.
 		if (pixelNormal.w == g_frustumDepths[3] || smoothness <= 0.0f)
@@ -1370,9 +1255,9 @@
 		float specularConfidenceAccum = 0.0f;
 
 		// Diffuse SSR: one stochastic hemisphere ray per pixel per frame. The diffuse path in
-		// GetReflection contributes only the screen-space DELTA over DiffuseGI's voxel-cone
-		// baseline (see the long comment there), so this loop is safe to leave at 1 - it does
-		// NOT double-count voxel GI even though DiffuseGI runs immediately before SSR.
+		// GetReflection contributes only the screen-space DELTA over the GI baseline (see the
+		// long comment there), so this loop is safe to leave at 1 - it does NOT double-count
+		// GI even though the GI composite runs before SSR.
 		// More rays per pixel would converge faster but NRD's spatial+temporal denoising on
 		// the diffuse channel already integrates across pixels and frames, so 1 is enough.
 		const uint DiffuseRays = 1u;
@@ -1381,7 +1266,7 @@
 		// Gate diffuse SSR on Fresnel-derived diffuse weight luminance. Skip pure metals and
 		// highly Fresnel-dominated grazing pixels where the diffuse contribution to the final
 		// composite is negligible; the threshold is low because diffuse SSR contributes only
-		// a screen-space delta over DiffuseGI now, not a full integration, so it's cheap and
+		// a screen-space delta over GI, not a full integration, so it's cheap and
 		// safe to fire on most diffuse surfaces.
 		if (diffuseWeightLuma > 0.05f)
 		{
@@ -1480,7 +1365,7 @@
 
 		// r_ssrDebugSkyHits, written last so it overrides the real output.
 		//   1 = path classify: RED real screen hit / GREEN environment fill /
-		//       BLUE voxel-GI fallback / YELLOW water-style in-screen fallback.
+		//       BLUE GI fallback / YELLOW water-style in-screen fallback.
 		//       Answers "did this pixel miss, and how did it recover?".
 		//   2 = the specular radiance the ray produced, x50. Answers "and how
 		//       bright was what it fell back to?" - a black result under mode 2

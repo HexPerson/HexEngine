@@ -17,7 +17,6 @@
 #include "../Graphics/VolumetricScattering.hpp"
 #include "../Graphics/DebugRenderer.hpp"
 #include "../Graphics/ISSAOProvider.hpp"
-#include "../Graphics/DiffuseGIAOProvider.hpp"
 #include "../Input/Hvar.hpp"
 #include "../Terrain/ChunkManager.hpp"
 #include "../Plugin/PluginSystem.hpp"
@@ -311,36 +310,13 @@ namespace HexEngine
 			}
 
 			// TryCreateInterface (vs CreateInterface): silently returns null
-			// when no plugin SSAO is loaded, so we can fall back to the
-			// in-engine DiffuseGIAOProvider without raising the modal
-			// "Critical Error" dialog that LOG_CRIT pops up.
+			// when no plugin SSAO is loaded, without raising the modal
+			// "Critical Error" dialog that LOG_CRIT pops up. There is no
+			// in-engine fallback (it read the retired voxel GI's AO), so
+			// without the plugin the renderer simply skips screen-space AO.
 			env->_ssaoProvider = (ISSAOProvider*)env->_pluginSystem->TryCreateInterface(ISSAOProvider::InterfaceName);
-			const bool hadPluginSsao = env->_ssaoProvider != nullptr;
-			if (env->_ssaoProvider == nullptr)
-			{
-				// The provider pulls AO from the DiffuseGI volume's voxel cone
-				// trace alpha so we get a free AO signal without a dedicated
-				// screen-space pass. _gi pointer is filled in lazily on first
-				// ApplyAmbientOcclusion call - SceneRenderer (and hence
-				// _diffuseGi) doesn't exist yet at this point in startup.
-				env->_ssaoProvider = new DiffuseGIAOProvider(nullptr);
-			}
-			env->_ssaoProvider->Create();
-
-			// When a plugin SSAO is loaded, also stand up a sibling
-			// DiffuseGIAOProvider for the r_useGIAO compound path. The
-			// sibling samples DiffuseGI's bilateral-blurred AO target, so
-			// it adds smooth medium-scale ambient occlusion on top of the
-			// plugin's fine screen-space crevices without the per-voxel
-			// grid artifacts that killed the unblurred version of this
-			// feature. Skipped when no plugin SSAO is present - in that
-			// configuration _ssaoProvider IS already a DiffuseGIAOProvider
-			// and stacking would double-multiply the same signal.
-			if (hadPluginSsao)
-			{
-				env->_giAOProvider = new DiffuseGIAOProvider(nullptr);
-				env->_giAOProvider->Create();
-			}
+			if (env->_ssaoProvider != nullptr)
+				env->_ssaoProvider->Create();
 
 			// Temporal upscaler (FSR plugin) - optional, owned by its plugin. Its GPU
 			// state is created lazily on first use, after the renderer exists.
@@ -515,18 +491,15 @@ namespace HexEngine
 		// UnloadAllPlugins runs (below). Here we only Destroy() it (release
 		// its resources in our order) and drop the pointer. Deleting them
 		// here as well was a double free - the release game crashed on quit
-		// in AssimpPlugin::Destroy, the first plugin to unload. Exceptions:
+		// in AssimpPlugin::Destroy, the first plugin to unload. Exception:
 		// the script engine (its plugin hands ownership over, see
-		// ScriptingPlugin::Destroy) and the in-engine DiffuseGIAOProvider
-		// fallbacks, which we allocate ourselves.
+		// ScriptingPlugin::Destroy).
 		_modelImporter->Destroy();
 		_modelImporter = nullptr;
 
 		if (_ssaoProvider != nullptr)
 		{
 			_ssaoProvider->Destroy();
-			if (dynamic_cast<DiffuseGIAOProvider*>(_ssaoProvider) != nullptr)
-				delete _ssaoProvider;   // in-engine fallback (no SSAO plugin)
 			_ssaoProvider = nullptr;
 		}
 
@@ -536,14 +509,6 @@ namespace HexEngine
 		{
 			_upscalerProvider->Destroy();
 			_upscalerProvider = nullptr;
-		}
-
-		// Sibling r_useGIAO provider is only allocated when a plugin SSAO
-		// was loaded at Create() time, so null in the fallback config.
-		if (_giAOProvider != nullptr)
-		{
-			_giAOProvider->Destroy();
-			SAFE_DELETE(_giAOProvider);
 		}
 
 		// Atmosphere LUTs - safe to delete unconditionally; Destroy() is a

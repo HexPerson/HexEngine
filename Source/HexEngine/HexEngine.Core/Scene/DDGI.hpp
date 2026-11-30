@@ -14,8 +14,9 @@ namespace HexEngine
 
 	/**
 	 * @brief DDGI diffuse global illumination (probe volumes updated by
-	 * compute ray tracing). Replacement for the voxel DiffuseGI; behind
-	 * r_ddgi (default off) until accepted - see docs/rendering/ddgi-plan.md.
+	 * compute ray tracing): the engine's diffuse GI, behind r_ddgi (default
+	 * on). It replaced the voxel DiffuseGI, since retired - see
+	 * docs/rendering/ddgi-plan.md.
 	 *
 	 * Per main-camera frame (Render):
 	 *   1. RtScene::Update - BLAS/TLAS refresh on the CPU.
@@ -26,7 +27,7 @@ namespace HexEngine
 	 * r_rtDebug draws the ray-tracer validation view instead.
 	 *
 	 * While Active(), SceneRenderer hands off all flat ambient and the sky SH
-	 * fill in the deferred pass and skips the voxel GI.
+	 * fill in the deferred pass.
 	 */
 	class HEX_API DDGI
 	{

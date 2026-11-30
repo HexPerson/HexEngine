@@ -207,7 +207,7 @@ namespace HexEngine
 	HVar r_rtRadius("r_rtRadius", "Ray tracing scene radius around the camera (m) - instances beyond are not traceable", 300.0f, 32.0f, 4000.0f);
 	HVar r_rtBlasBudget("r_rtBlasBudget", "Max triangles of new BLAS built per frame (spreads first-load cost)", 400000, 1000, 50000000);
 	HVar r_rtDynamic("r_rtDynamic", "Include moving / dynamic-layer meshes (vehicles, props) in the ray tracing scene; their transforms are refit every frame", true, false, true);
-	HVar r_rtRespectGiExclude("r_rtRespectGiExclude", "Skip meshes flagged ExcludeFromGI in the ray tracing scene (off: that flag is a voxel-GI workaround for movers)", false, false, true);
+	HVar r_rtRespectGiExclude("r_rtRespectGiExclude", "Skip meshes flagged ExcludeFromGI in the ray tracing scene (off: the flag only stops movers from triggering rebuilds)", false, false, true);
 	HVar r_rtRebuildSeconds("r_rtRebuildSeconds", "Full instance-tree rebuild interval (picks up spawned / despawned meshes); transforms refit every frame in between", 2.0f, 0.1f, 60.0f);
 
 	RtScene::~RtScene()

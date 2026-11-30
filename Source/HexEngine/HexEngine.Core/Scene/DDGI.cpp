@@ -8,8 +8,6 @@
 #include "../Graphics/GBuffer.hpp"
 #include "../Graphics/GpuProfiler.hpp"
 #include "../Graphics/ISSAOProvider.hpp"
-#include "../Graphics/DiffuseGIAOProvider.hpp"
-#include "../Graphics/DiffuseGIAOProvider.hpp"
 #include "../GUI/GuiRenderer.hpp"
 #include "../Physics/PhysUtils.hpp"
 #include "Scene.hpp"
@@ -23,7 +21,7 @@ namespace HexEngine
 	extern HVar r_physicalLightUnits; // SceneRenderer.cpp
 	extern HVar r_gpuTimings;         // GpuProfiler.cpp
 
-	HVar r_ddgi("r_ddgi", "DDGI probe GI (compute ray traced). Replaces the voxel GI, flat ambient and sky fill while on. Default since 2026-11-24 (0 = old voxel GI)", true, false, true);
+	HVar r_ddgi("r_ddgi", "DDGI probe GI (compute ray traced). Replaces the flat ambient and sky fill while on (0 = no indirect diffuse)", true, false, true);
 	HVar r_ddgiDebug("r_ddgiDebug", "DDGI debug view: 0 off, 1 indirect diffuse only, 2 probe irradiance only", 0, 0, 2);
 	HVar r_ddgiSpacing("r_ddgiSpacing", "Cascade-0 probe spacing (m); cascade n spacing = spacing * r_ddgiCascadeScale^n", 1.0f, 0.25f, 8.0f);
 	HVar r_ddgiCascadeScale("r_ddgiCascadeScale", "Spacing ratio between DDGI cascades", 3.0f, 1.5f, 8.0f);
@@ -601,18 +599,15 @@ namespace HexEngine
 	float DDGI::RenderAmbientOcclusion(Camera* camera, const GBuffer& gbuffer, ITexture2D* beautyTarget)
 	{
 		// The probe grid is 1 m: it cannot shade the contact between a phone
-		// box and the pavement, a shelf and the wall. The voxel path got this
-		// from voxel AO; DDGI takes it from the screen-space AO plugin.
+		// box and the pavement, a shelf and the wall, so contact AO comes
+		// from the screen-space AO plugin (none loaded = no contact AO).
 		//
 		// The provider interface only "multiplies AO into a target" (HBAO+
 		// output blend MULTIPLY_RGB), so it renders into a white-cleared
-		// target here, which leaves exactly the AO term in it. The
-		// in-engine fallback provider (DiffuseGIAOProvider) reads the voxel
-		// field, which is frozen while DDGI owns GI - never use it.
+		// target here, which leaves exactly the AO term in it.
 		const float strength = r_ddgiAO._val.f32;
 		auto* provider = g_pEnv->_ssaoProvider;
-		if (strength <= 0.0f || provider == nullptr || dynamic_cast<DiffuseGIAOProvider*>(provider) != nullptr ||
-			gbuffer.GetDepthBuffer() == nullptr)
+		if (strength <= 0.0f || provider == nullptr || gbuffer.GetDepthBuffer() == nullptr)
 			return 0.0f;
 		auto* graphics = g_pEnv->_graphicsDevice;
 		const int32_t w = beautyTarget->GetWidth();
