@@ -436,6 +436,7 @@ namespace HexEngine::Weather
 		out.cloudDensity = LerpValue(a.cloudDensity, b.cloudDensity, alpha);
 		out.cloudCoverage = LerpValue(a.cloudCoverage, b.cloudCoverage, alpha);
 		out.cloudErosion = LerpValue(a.cloudErosion, b.cloudErosion, alpha);
+		out.cloudShapeScale = LerpValue(a.cloudShapeScale, b.cloudShapeScale, alpha);
 		out.cloudAmbientStrength = LerpValue(a.cloudAmbientStrength, b.cloudAmbientStrength, alpha);
 		out.cloudViewAbsorption = LerpValue(a.cloudViewAbsorption, b.cloudViewAbsorption, alpha);
 		out.cloudShadowStrength = LerpValue(a.cloudShadowStrength, b.cloudShadowStrength, alpha);
@@ -711,6 +712,7 @@ namespace HexEngine::Weather
 		file->Serialize(data, "cloudDensity", state.cloudDensity);
 		file->Serialize(data, "cloudCoverage", state.cloudCoverage);
 		file->Serialize(data, "cloudErosion", state.cloudErosion);
+		file->Serialize(data, "cloudShapeScale", state.cloudShapeScale);
 		file->Serialize(data, "cloudAmbientStrength", state.cloudAmbientStrength);
 		file->Serialize(data, "cloudViewAbsorption", state.cloudViewAbsorption);
 		file->Serialize(data, "cloudShadowStrength", state.cloudShadowStrength);
@@ -773,6 +775,7 @@ namespace HexEngine::Weather
 		file->Deserialize(data, "cloudDensity", state.cloudDensity);
 		file->Deserialize(data, "cloudCoverage", state.cloudCoverage);
 		file->Deserialize(data, "cloudErosion", state.cloudErosion);
+		file->Deserialize(data, "cloudShapeScale", state.cloudShapeScale);
 		file->Deserialize(data, "cloudAmbientStrength", state.cloudAmbientStrength);
 		file->Deserialize(data, "cloudViewAbsorption", state.cloudViewAbsorption);
 		file->Deserialize(data, "cloudShadowStrength", state.cloudShadowStrength);

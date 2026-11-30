@@ -77,6 +77,10 @@ namespace HexEngine::Weather
 		float cloudDensity = 1.0f;
 		float cloudCoverage = 0.56f;
 		float cloudErosion = 0.34f;
+		// r_cloudShapeScale: base shape-noise frequency (1/m). 0.000643 =
+		// ~1.6 km tile, billows a few hundred metres - user-tuned 2026-11-30;
+		// the old 0.00024 drew fewer, bigger, softer masses.
+		float cloudShapeScale = 0.000643f;
 		float cloudAmbientStrength = 0.52f;
 		float cloudViewAbsorption = 0.42f;
 		float cloudShadowStrength = 0.6f;

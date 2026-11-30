@@ -220,6 +220,7 @@ namespace HexEngine::Weather
 				NearlyEqualFloat(a.cloudDensity, b.cloudDensity) &&
 				NearlyEqualFloat(a.cloudCoverage, b.cloudCoverage) &&
 				NearlyEqualFloat(a.cloudErosion, b.cloudErosion) &&
+			NearlyEqualFloat(a.cloudShapeScale, b.cloudShapeScale) &&
 				NearlyEqualFloat(a.cloudAmbientStrength, b.cloudAmbientStrength) &&
 				NearlyEqualFloat(a.cloudViewAbsorption, b.cloudViewAbsorption) &&
 				NearlyEqualFloat(a.cloudShadowStrength, b.cloudShadowStrength) &&
@@ -538,7 +539,7 @@ namespace HexEngine::Weather
 			"env_sunsetGlowStrength", "env_volumetricScattering", "env_volumetricStrength",
 			"r_fogDensity", "r_fogStartDistance", "r_fogHeightDensity", "r_fogHeightFalloff",
 			"r_fogHeightPivot", "r_fogSkyTintInfluence",
-			"r_cloudDensity", "r_cloudCoverage", "r_cloudErosion", "r_cloudAmbientStrength",
+			"r_cloudDensity", "r_cloudCoverage", "r_cloudErosion", "r_cloudShapeScale", "r_cloudAmbientStrength",
 			"r_cloudViewAbsorption", "r_cloudShadowStrength", "r_cloudAnimationSpeed",
 			"r_cloudType", "r_cloudCirrusAmount", "r_cloudCirrusType",
 			"r_cloudWindSpeed",
@@ -1055,6 +1056,7 @@ namespace HexEngine::Weather
 		SetNamedHVarFloat("r_cloudDensity", state.cloudDensity);
 		SetNamedHVarFloat("r_cloudCoverage", state.cloudCoverage);
 		SetNamedHVarFloat("r_cloudErosion", state.cloudErosion);
+		SetNamedHVarFloat("r_cloudShapeScale", state.cloudShapeScale);
 		SetNamedHVarFloat("r_cloudAmbientStrength", state.cloudAmbientStrength);
 		SetNamedHVarFloat("r_cloudViewAbsorption", state.cloudViewAbsorption);
 		SetNamedHVarFloat("r_cloudShadowStrength", state.cloudShadowStrength);

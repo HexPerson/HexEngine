@@ -207,7 +207,7 @@ namespace HexEngine
 	HVar r_cloudSkyTintInfluence("r_cloudSkyTintInfluence", "How much skylight chroma influences cloud tint", 0.42f, 0.0f, 1.0f);
 	HVar r_cloudDirectionalDiffuse("r_cloudDirectionalDiffuse", "Directional-derivative diffuse lighting strength", 0.78f, 0.0f, 2.0f);
 	HVar r_cloudAmbientOcclusion("r_cloudAmbientOcclusion", "Local ambient occlusion strength for cloud interiors", 0.45f, 0.0f, 1.0f);
-	HVar r_cloudShapeScale("r_cloudShapeScale", "Base cloud shape noise scale (0.00024 = ~4.2 km tile, billows ~1 km; the mid octaves in CloudCommon run 4.7x/11.3x this)", 0.00024f, 0.00001f, 0.01f);
+	HVar r_cloudShapeScale("r_cloudShapeScale", "Base cloud shape noise scale (0.000643 = ~1.6 km tile, billows a few hundred m; the mid octaves in CloudCommon run 4.7x/11.3x this). Driven per weather preset by the WeatherController (WeatherState::cloudShapeScale) when one is in the scene", 0.000643f, 0.00001f, 0.01f);
 	HVar r_cloudDetailScale("r_cloudDetailScale", "Cloud detail noise scale (0.0025 = ~400 m tile, ~30 m cells - finer goes sub-pixel at km range)", 0.0025f, 0.00005f, 0.05f);
 	HVar r_cloudWindDirection("r_cloudWindDirection", "Cloud wind direction", math::Vector3(1.0f, 0.0f, 0.15f), math::Vector3(-1.0f, -1.0f, -1.0f), math::Vector3(1.0f, 1.0f, 1.0f));
 	HVar r_cloudWindSpeed("r_cloudWindSpeed", "Cloud wind speed", 34.0f, 0.0f, 500.0f);
