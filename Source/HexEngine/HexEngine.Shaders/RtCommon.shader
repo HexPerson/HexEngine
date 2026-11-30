@@ -204,11 +204,17 @@
 		}
 	}
 
+	// RtInstance::flags bits (RtScene::kInstanceWindSway).
+	// 1: the material sways in the wind - the rasterised surface is displaced
+	//    from this static copy, so short-range queries (RTAO) skip it.
+	static const uint kRtInstanceWindSway = 1u;
+
 	// World-space ray, normalised dir. anyHit: stop at the first hit
 	// (shadow / visibility rays).
 	// skipKey != 0: ignore the instance whose pad (owner entity index + 1)
 	// equals it - a local light's own fixture (DDGI.cpp FixtureKey).
-	RtHit RtTraceSkip(float3 origin, float3 dir, float tMax, bool anyHit, uint skipKey)
+	// skipFlags: ignore instances with any of these RtInstance::flags bits.
+	RtHit RtTraceSkipFlags(float3 origin, float3 dir, float tMax, bool anyHit, uint skipKey, uint skipFlags)
 	{
 		RtHit hit;
 		hit.t = tMax;
@@ -237,7 +243,7 @@
 				{
 					const uint instIndex = node.leftFirst + i;
 					const RtInstance inst = g_rtInstances[instIndex];
-					if (skipKey != 0u && inst.pad == skipKey)
+					if ((skipKey != 0u && inst.pad == skipKey) || (inst.flags & skipFlags) != 0u)
 						continue;
 					RtTraceBlas(inst, instIndex, RtToObjectPoint(inst, origin), RtToObjectDir(inst, dir), anyHit, hit);
 					if (anyHit && hit.instance != 0xffffffffu)
@@ -267,9 +273,14 @@
 		return hit;
 	}
 
+	RtHit RtTraceSkip(float3 origin, float3 dir, float tMax, bool anyHit, uint skipKey)
+	{
+		return RtTraceSkipFlags(origin, dir, tMax, anyHit, skipKey, 0u);
+	}
+
 	RtHit RtTrace(float3 origin, float3 dir, float tMax, bool anyHit)
 	{
-		return RtTraceSkip(origin, dir, tMax, anyHit, 0u);
+		return RtTraceSkipFlags(origin, dir, tMax, anyHit, 0u, 0u);
 	}
 
 	bool RtOccluded(float3 origin, float3 dir, float tMax)

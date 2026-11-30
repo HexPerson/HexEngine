@@ -154,12 +154,19 @@ namespace HexEngine
 			const BlasEntry* blas = nullptr;
 			float bmin[3] = {};
 			float bmax[3] = {};
+			uint32_t flags = 0;     // GpuInstance::flags (kInstanceWindSway)
 		};
+
+		// GpuInstance::flags bits (mirrored in RtCommon.shader).
+		// The material sways in the wind (windSwayParams.w): the rasterised
+		// surface moves away from the static BVH copy, so short-range queries
+		// (RTAO) must not treat the BVH copy as an occluder.
+		static constexpr uint32_t kInstanceWindSway = 1u;
 
 		bool BuildBlas(const BlasKey& key, BlasEntry& entry);
 		// ownerKey (entity index + 1) lands in GpuInstance::pad: a local light
 		// skips its own fixture's instance in shadow rays (DDGITrace).
-		void FillInstance(const math::Matrix& world, const BlasEntry& blas, GpuInstance& out, float bmin[3], float bmax[3], uint32_t ownerKey) const;
+		void FillInstance(const math::Matrix& world, const BlasEntry& blas, GpuInstance& out, float bmin[3], float bmax[3], uint32_t ownerKey, uint32_t flags) const;
 		bool Refit(Scene* scene);
 		void UploadTlas();
 		const TexturePixels* GetTexturePixels(const Material* material, bool emission);

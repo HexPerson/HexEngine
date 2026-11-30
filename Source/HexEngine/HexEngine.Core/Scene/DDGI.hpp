@@ -147,6 +147,7 @@ namespace HexEngine
 		std::shared_ptr<IShader> _ssgiShader;
 		std::shared_ptr<IShader> _ssgiBlurShader;
 		std::shared_ptr<IShader> _rtDebugShader;
+		std::shared_ptr<IShader> _rtaoShader;
 		ID3D11Buffer* _rtDebugConstants = nullptr;
 		// Half-res near-field SSGI gather (DDGISSGI), upsampled by Apply.
 		ITexture2D* _ssgiRT = nullptr;
@@ -155,6 +156,12 @@ namespace HexEngine
 		// Contact AO for the probe term (white-cleared, multiplied by HBAO+).
 		ITexture2D* _aoRT = nullptr;
 		float _aoStrength = 0.0f;
+		bool _hbaoValid = false;     // _aoRT holds this frame's HBAO+ result
+		bool _rtaoWanted = false;    // ray-traced AO runs in Apply this frame (r_rtao + complete BVH)
+		// Half-res ray-traced AO (DDGIRTAO) and its denoised copy (DDGISSGIBlur).
+		ITexture2D* _rtaoRT = nullptr;
+		ITexture2D* _rtaoBlurRT = nullptr;
+		ID3D11Buffer* _rtaoConstants = nullptr;
 
 		Constants _constants = {};
 		uint64_t _frame = 0;

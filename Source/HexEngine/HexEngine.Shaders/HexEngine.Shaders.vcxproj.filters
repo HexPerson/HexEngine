@@ -85,6 +85,7 @@
     <HexEngineShader Include="DDGIApply.shader" />
     <HexEngineShader Include="DDGISSGI.shader" />
     <HexEngineShader Include="DDGISSGIBlur.shader" />
+    <HexEngineShader Include="DDGIRTAO.shader" />
     <HexEngineShader Include="RtDebug.shader" />
     <HexEngineShader Include="GpuFrustumCull.shader" />
     <HexEngineShader Include="GpuOcclusionCull.shader" />

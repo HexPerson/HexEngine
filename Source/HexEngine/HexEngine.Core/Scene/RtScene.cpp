@@ -484,7 +484,7 @@ namespace HexEngine
 		}
 	}
 
-	void RtScene::FillInstance(const math::Matrix& world, const BlasEntry& b, GpuInstance& gi, float bmin[3], float bmax[3], uint32_t ownerKey) const
+	void RtScene::FillInstance(const math::Matrix& world, const BlasEntry& b, GpuInstance& gi, float bmin[3], float bmax[3], uint32_t ownerKey, uint32_t flags) const
 	{
 		math::Matrix inv;
 		world.Invert(inv);
@@ -495,7 +495,7 @@ namespace HexEngine
 		gi.worldToObject[8] = inv._13; gi.worldToObject[9] = inv._23; gi.worldToObject[10] = inv._33; gi.worldToObject[11] = inv._43;
 		gi.blasNodeOffset = b.nodeOffset;
 		gi.blasTriOffset = b.triOffset;
-		gi.flags = 0;
+		gi.flags = flags;
 		gi.pad = ownerKey;
 		math::Vector3 mn(1e30f, 1e30f, 1e30f);
 		math::Vector3 mx(-1e30f, -1e30f, -1e30f);
@@ -551,7 +551,7 @@ namespace HexEngine
 							return false;
 			}
 			li.transformVersion = version;
-			FillInstance(entity->GetWorldTM(), *li.blas, _instancesCpu[i], li.bmin, li.bmax, li.entity.index + 1u);
+			FillInstance(entity->GetWorldTM(), *li.blas, _instancesCpu[i], li.bmin, li.bmax, li.entity.index + 1u, li.flags);
 			changed = true;
 		}
 		if (!changed)
@@ -687,6 +687,7 @@ namespace HexEngine
 			li.entity = entity->GetId();
 			li.transformVersion = entity->GetTransformVersion();
 			li.blas = &entry;
+			li.flags = (material != nullptr && material->_properties.windSwayParams.w > 0.5f) ? kInstanceWindSway : 0u;
 			live.push_back(li);
 			worlds.push_back(entity->GetWorldTM());
 		}
@@ -695,7 +696,7 @@ namespace HexEngine
 		std::vector<BuildPrim> prims(live.size());
 		for (size_t i = 0; i < live.size(); ++i)
 		{
-			FillInstance(worlds[i], *live[i].blas, instances[i], live[i].bmin, live[i].bmax, live[i].entity.index + 1u);
+			FillInstance(worlds[i], *live[i].blas, instances[i], live[i].bmin, live[i].bmax, live[i].entity.index + 1u, live[i].flags);
 			BuildPrim& p = prims[i];
 			std::memcpy(p.bmin, live[i].bmin, sizeof(p.bmin));
 			std::memcpy(p.bmax, live[i].bmax, sizeof(p.bmax));
