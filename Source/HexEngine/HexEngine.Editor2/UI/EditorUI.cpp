@@ -161,6 +161,10 @@ namespace HexEditor
 		_projectFolderPath = projectFolder;
 		_projectFilePath = projectFolder / projectName;
 
+		// Feeds the project manager's "last opened" (and lists projects
+		// opened by other routes, e.g. the MCP bridge's open_project).
+		ProjectManager::RecordProjectOpened(_projectFilePath);
+
 		_projectFile = new HexEngine::ProjectFile(_projectFilePath, std::ios::out | std::ios::trunc);
 		_projectFile->_projectName = projectName;
 
@@ -708,7 +712,7 @@ namespace HexEditor
 			return false;
 		}
 
-		// Same flow as ProjectManager::OnClickExistingProject: dismiss the
+		// Same flow as ProjectManager::OpenEntry: dismiss the
 		// browser dialog, show a loading dialog, and run the load on a worker
 		// thread (the completion handler expects to be off the main thread so
 		// the loading dialog can repaint).
@@ -1592,6 +1596,11 @@ namespace HexEditor
 		{
 			ssf->Save();
 		}
+
+		// Refresh the project manager's screenshot from the scene view
+		// (throttled; the PNG is encoded off the main thread).
+		if (!_projectFolderPath.empty())
+			ProjectManager::CaptureProjectThumbnail(_projectFolderPath);
 	}
 
 	void EditorUI::OnExportAction()
