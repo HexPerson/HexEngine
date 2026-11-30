@@ -99,7 +99,7 @@ namespace HexEditor
 			if (file.Open())
 			{
 				const std::string text = data.dump(2);
-				file.Write(text.data(), text.length());
+				file.Write((void*)text.data(), text.length());
 				file.Close();
 			}
 		}

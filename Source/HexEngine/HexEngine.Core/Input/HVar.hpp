@@ -120,7 +120,7 @@ namespace HexEngine
 
 		void Create();
 
-		Type GetType();
+		Type GetType() const;
 
 		void Clamp()
 		{
