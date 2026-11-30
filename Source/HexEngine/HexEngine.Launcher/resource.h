@@ -1,0 +1,10 @@
+// Launcher resources (Splash.rc).
+#pragma once
+
+#define IDR_SPLASH_VIDEO_16X9	101
+#define IDR_SPLASH_VIDEO_21X9	102
+#define IDR_SPLASH_VIDEO_9X16	103
+
+#define IDR_SPLASH_IMAGE_16X9	111
+#define IDR_SPLASH_IMAGE_21X9	112
+#define IDR_SPLASH_IMAGE_9X16	113
