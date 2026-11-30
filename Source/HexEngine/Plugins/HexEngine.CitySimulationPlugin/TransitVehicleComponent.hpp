@@ -24,8 +24,10 @@ namespace HexEngine { class IRigidBody; class SoundEffect; }
 // kinematic body). _doorBoxes fill the doorways while the doors are closed.
 // Boxes are 6 floats each: local min xyz then max xyz (unscaled entity space).
 //
-// Riding NPCs stand at _standSpots (3 floats each, local) and are moved with the
-// vehicle every frame after it moves.
+// Riding NPCs take a free seat from _seatSpots (5 floats each, local: cushion
+// centre x y z, then the way the seat faces as x z) and play the sitting clip;
+// once the seats are full they stand at _standSpots (3 floats each, local). Both
+// are moved with the vehicle every frame after it moves.
 class TransitVehicleComponent : public HexEngine::UpdateComponent
 {
 public:
@@ -72,6 +74,8 @@ public:
 	int32_t GetCapacity() const { return _capacity; }
 	int32_t GetPassengerCount() const { return (int32_t)_passengers.size(); }
 	bool BoardAgent(RoutineAgentComponent* agent, const std::string& alightStopName);
+	// Riding in a seat (the routine system then plays the sitting clip).
+	bool IsPassengerSeated(const std::string& agentName) const;
 	void AlightAgent(RoutineAgentComponent* agent);
 	// Where a boarding passenger walks to / an alighting one is put: just
 	// outside the door nearest `from` (world).
@@ -101,6 +105,7 @@ private:
 	std::vector<float> _doorBoxes;
 	std::vector<float> _doorExits;		// 3 per door: local point just outside it
 	std::vector<float> _standSpots;		// 3 per spot: local floor position
+	std::vector<float> _seatSpots;		// 5 per seat: local cushion centre xyz + facing xz
 	std::vector<float> _doorSlides;		// 3 per door mesh: local offset when fully open
 	std::string _doorMeshPrefix = "VehicleGen_Door";
 	// Alternative to _doorMeshPrefix + _doorSlides for models whose door parts
@@ -169,6 +174,7 @@ private:
 		std::string agentName;
 		std::string alightStopName;
 		int32_t spot = 0;
+		int32_t seat = -1;		// index into _seatSpots, -1 = standing at `spot`
 		float yaw = 0.0f;
 	};
 	std::vector<Passenger> _passengers;

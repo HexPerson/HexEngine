@@ -168,6 +168,7 @@ namespace HexEngine
 	// over a square of the cloud base plane centred on the camera; Deferred
 	// samples it instead of re-marching the slab per pixel.
 	// Temporal accumulation of the half-res cloud march (CloudTemporal.shader).
+	HVar r_cloudAdaptiveLight("r_cloudAdaptiveLight", "Cheaper cloud light march: stop once the sun is fully blocked, fewer light steps for samples deep inside a cloud (no visible change)", true, false, true);
 	HVar r_cloudTemporal("r_cloudTemporal", "Temporally accumulate the cloud march (removes jitter boil under camera motion)", true, false, true);
 	HVar r_cloudTemporalAlpha("r_cloudTemporalAlpha", "Cloud temporal blend weight of the NEW frame (lower = smoother, slower to react)", 0.12f, 0.02f, 1.0f);
 	HVar r_cloudShadowMapSize("r_cloudShadowMapSize", "Cloud shadow map resolution (texels per side)", 1024, 256, 4096);
@@ -1005,7 +1006,7 @@ namespace HexEngine
 				constants.shadowMapSun = math::Vector4(sunDir.x, sunDir.y, sunDir.z, strength);
 			}
 
-			constants.params6 = math::Vector4(r_cloudType._val.f32, 0.0f, 0.0f, 0.0f);
+			constants.params6 = math::Vector4(r_cloudType._val.f32, r_cloudAdaptiveLight._val.b ? 1.0f : 0.0f, 0.0f, 0.0f);
 
 			return true;
 		}
@@ -8229,6 +8230,8 @@ namespace HexEngine
 		if (_currentScene != nullptr && _currentCamera != _currentScene->GetMainCamera())
 			return;
 
+		GPU_SCOPE("SSR");   // march + resolve + denoise (r_gpuTimings)
+
 		GFX_PERF_BEGIN(0xFFFFFFFF, L"SSR Begin");
 
 		const auto& bbvp = _currentCamera->GetViewport();
@@ -8344,6 +8347,7 @@ namespace HexEngine
 				_activeProbe2 != nullptr ? _activeProbe2->GetEnvAtlas() : nullptr);
 
 			guiRenderer->FullScreenTexturedQuad(nullptr, _ssrShader.get());
+			_ddgi.UnbindReflectionPS();
 
 			// The march ran at the SSR resolution; everything from here on runs
 			// at the full viewport.
@@ -8517,6 +8521,7 @@ namespace HexEngine
 		if (!placementValid)
 			return false;
 
+		GPU_SCOPE("CloudShadowMap");
 		auto* graphics = g_pEnv->_graphicsDevice;
 		auto guiRenderer = g_pEnv->GetUIManager().GetRenderer();
 		if (guiRenderer == nullptr)
@@ -8574,6 +8579,7 @@ namespace HexEngine
 			return;
 
 		PROFILE();
+		GPU_SCOPE("Clouds");   // march + temporal + upsample + composite
 
 		const auto& bbvp = _currentCamera->GetViewport();
 		if (bbvp.width <= 1.0f || bbvp.height <= 1.0f)

@@ -124,7 +124,10 @@ namespace HexEngine
 	{
 		_console.Destroy();
 
-		g_pEnv->_inputSystem->RemoveInputListener(this);
+		// The environment deletes the input system before the command manager
+		// on shutdown (null by then) - nothing left to unregister from.
+		if (g_pEnv != nullptr && g_pEnv->_inputSystem != nullptr)
+			g_pEnv->_inputSystem->RemoveInputListener(this);
 	}
 
 	/*void CommandManager::RegisterCommand(HCommand* command)

@@ -40,7 +40,7 @@ namespace HexEngine
 		clone->_emitter = _emitter;
 		clone->_is3D = _is3D;
 		clone->_radius = _radius;
-		clone->_instance = _effect->CreateInstance(dx::SoundEffectInstance_Use3D);
+		clone->_instance = _effect->CreateInstance(dx::SoundEffectInstance_Use3D | dx::SoundEffectInstance_ReverbUseFilters);
 		// Register so the AudioManager's per-frame Apply3D loop picks
 		// the clone up. Without this the clone's 3D position is fixed
 		// at whatever Loop()/Play() set it to - moving emitters
@@ -54,7 +54,9 @@ namespace HexEngine
 	void SoundEffect::SetVolume(float volume)
 	{
 		_volume = volume;
-		_instance->SetVolume(volume);
+		const float world = (_worldSound && g_pEnv != nullptr && g_pEnv->_audioManager != nullptr) ? g_pEnv->_audioManager->GetWorldVolume() : 1.0f;
+		if (auto* inst = Active())
+			inst->SetVolume(volume * world);
 	}
 
 	void SoundEffect::SetPitch(float pitch)
@@ -68,7 +70,8 @@ namespace HexEngine
 		// made while submerged does not pop back to full pitch for a frame.
 		const float offset = (g_pEnv != nullptr && g_pEnv->_audioManager != nullptr)
 			? g_pEnv->_audioManager->GetUnderwaterPitchOffset() : 0.0f;
-		_instance->SetPitch(std::clamp(_pitch + offset, -1.0f, 1.0f));
+		if (auto* inst = Active())
+			inst->SetPitch(std::clamp(_pitch + offset, -1.0f, 1.0f));
 	}
 
 	void SoundEffect::SetRadius(float radius)
@@ -103,7 +106,8 @@ namespace HexEngine
 
 	bool SoundEffect::IsPlaying() const
 	{
-		return _instance && _instance->GetState() == dx::SoundState::PLAYING;
+		const auto* inst = Active();
+		return inst != nullptr && const_cast<dx::SoundEffectInstance*>(inst)->GetState() == dx::SoundState::PLAYING;
 	}
 
 	float SoundEffect::GetRadius() const

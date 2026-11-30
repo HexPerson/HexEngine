@@ -32,6 +32,10 @@ namespace HexEngine
 
 	void Console::Destroy()
 	{
+		// Its render target is a renderer-plugin texture: must go before the
+		// plugins unload (Game3DEnvironment::Destroy calls this early; the
+		// command manager itself lives until the very end).
+		_canvas.Destroy();
 	}
 
 	void Console::Render(GuiRenderer* renderer)

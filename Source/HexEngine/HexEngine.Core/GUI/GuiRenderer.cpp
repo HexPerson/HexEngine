@@ -302,10 +302,15 @@ namespace HexEngine
 
 		if (_scalingEnabled)
 		{
-			x = RX(x, _screenWidth);
-			y = RY(y, _screenHeight);
-			width = RX(width, _screenWidth);
-			height = RY(height, _screenHeight);
+			// Scale the EDGES, not position + size: truncating x and width separately
+			// let quads that share an edge (rounded-rect slices, pill halves) land a
+			// pixel apart when the window and backbuffer sizes differ (fullscreen).
+			const int32_t sx0 = RX(x, _screenWidth);
+			const int32_t sy0 = RY(y, _screenHeight);
+			width = RX((x + width), _screenWidth) - sx0;
+			height = RY((y + height), _screenHeight) - sy0;
+			x = sx0;
+			y = sy0;
 		}
 
 		float x0 = (float)x;
@@ -375,10 +380,15 @@ namespace HexEngine
 	{
 		if (_scalingEnabled)
 		{
-			x = RX(x, _screenWidth);
-			y = RY(y, _screenHeight);
-			width = RX(width, _screenWidth);
-			height = RY(height, _screenHeight);
+			// Scale the EDGES, not position + size: truncating x and width separately
+			// let quads that share an edge (rounded-rect slices, pill halves) land a
+			// pixel apart when the window and backbuffer sizes differ (fullscreen).
+			const int32_t sx0 = RX(x, _screenWidth);
+			const int32_t sy0 = RY(y, _screenHeight);
+			width = RX((x + width), _screenWidth) - sx0;
+			height = RY((y + height), _screenHeight) - sy0;
+			x = sx0;
+			y = sy0;
 		}
 
 		float x0 = (float)x;
@@ -432,10 +442,15 @@ namespace HexEngine
 
 		if (_scalingEnabled)
 		{
-			x = RX(x, _screenWidth);
-			y = RY(y, _screenHeight);
-			width = RX(width, _screenWidth);
-			height = RY(height, _screenHeight);
+			// Scale the EDGES, not position + size: truncating x and width separately
+			// let quads that share an edge (rounded-rect slices, pill halves) land a
+			// pixel apart when the window and backbuffer sizes differ (fullscreen).
+			const int32_t sx0 = RX(x, _screenWidth);
+			const int32_t sy0 = RY(y, _screenHeight);
+			width = RX((x + width), _screenWidth) - sx0;
+			height = RY((y + height), _screenHeight) - sy0;
+			x = sx0;
+			y = sy0;
 		}
 
 		float x0 = (float)x;// +0.5f;
@@ -524,10 +539,15 @@ namespace HexEngine
 	{
 		if (_scalingEnabled)
 		{
-			x = RX(x, _screenWidth);
-			y = RY(y, _screenHeight);
-			width = RX(width, _screenWidth);
-			height = RY(height, _screenHeight);
+			// Scale the EDGES, not position + size: truncating x and width separately
+			// let quads that share an edge (rounded-rect slices, pill halves) land a
+			// pixel apart when the window and backbuffer sizes differ (fullscreen).
+			const int32_t sx0 = RX(x, _screenWidth);
+			const int32_t sy0 = RY(y, _screenHeight);
+			width = RX((x + width), _screenWidth) - sx0;
+			height = RY((y + height), _screenHeight) - sy0;
+			x = sx0;
+			y = sy0;
 		}
 
 		list->_atlas.AddTexture(_basicWhiteTex.get());
@@ -710,10 +730,15 @@ namespace HexEngine
 	{
 		if (_scalingEnabled)
 		{
-			x = RX(x, _screenWidth);
-			y = RY(y, _screenHeight);
-			width = RX(width, _screenWidth);
-			height = RY(height, _screenHeight);
+			// Scale the EDGES, not position + size: truncating x and width separately
+			// let quads that share an edge (rounded-rect slices, pill halves) land a
+			// pixel apart when the window and backbuffer sizes differ (fullscreen).
+			const int32_t sx0 = RX(x, _screenWidth);
+			const int32_t sy0 = RY(y, _screenHeight);
+			width = RX((x + width), _screenWidth) - sx0;
+			height = RY((y + height), _screenHeight) - sy0;
+			x = sx0;
+			y = sy0;
 		}
 
 		GuiVertex vertices[4];
@@ -811,10 +836,15 @@ namespace HexEngine
 	{
 		if (_scalingEnabled)
 		{
-			x = RX(x, _screenWidth);
-			y = RY(y, _screenHeight);
-			width = RX(width, _screenWidth);
-			height = RY(height, _screenHeight);
+			// Scale the EDGES, not position + size: truncating x and width separately
+			// let quads that share an edge (rounded-rect slices, pill halves) land a
+			// pixel apart when the window and backbuffer sizes differ (fullscreen).
+			const int32_t sx0 = RX(x, _screenWidth);
+			const int32_t sy0 = RY(y, _screenHeight);
+			width = RX((x + width), _screenWidth) - sx0;
+			height = RY((y + height), _screenHeight) - sy0;
+			x = sx0;
+			y = sy0;
 		}
 
 		GuiVertex vertices[4];
@@ -920,10 +950,15 @@ namespace HexEngine
 
 		if (_scalingEnabled)
 		{
-			x = RX(x, _screenWidth);
-			y = RY(y, _screenHeight);
-			width = RX(width, _screenWidth);
-			height = RY(height, _screenHeight);
+			// Scale the EDGES, not position + size: truncating x and width separately
+			// let quads that share an edge (rounded-rect slices, pill halves) land a
+			// pixel apart when the window and backbuffer sizes differ (fullscreen).
+			const int32_t sx0 = RX(x, _screenWidth);
+			const int32_t sy0 = RY(y, _screenHeight);
+			width = RX((x + width), _screenWidth) - sx0;
+			height = RY((y + height), _screenHeight) - sy0;
+			x = sx0;
+			y = sy0;
 		}
 
 		/*if (rotation != 0.0f)

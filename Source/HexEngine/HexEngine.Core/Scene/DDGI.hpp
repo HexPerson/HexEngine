@@ -48,6 +48,7 @@ namespace HexEngine
 
 		/** SSR miss fallback: bind probes (b8, t56-t64) when active, else null b8. */
 		void BindForReflectionPS() const;
+		void UnbindReflectionPS() const;   // drops the BVH SRVs (t52-t55) bound for SSR
 		// Same probe SRVs (t56-64) + constants (b8) for a compute pass that
 		// samples the probes (froxel fog); b8 null while inactive. UnbindCS
 		// clears them so DDGI's own UAV passes never see them still bound.

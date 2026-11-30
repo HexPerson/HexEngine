@@ -89,6 +89,13 @@ namespace HexEngine
 		// bikes: a kerb is something you hop or crash on).
 		float stepHeight = 0.0f;
 		float crashLandAngle = 40.0f;   // landing tilted more than this (deg) = crash
+		// Ramp riding (skate park): the wheels probe along the bike's own down
+		// axis and any surface under them up to ~85 deg is ground, so ramps,
+		// quarter pipes and spines can be ridden. In the air the nose follows
+		// the velocity (it turns itself round at the top of a quarter pipe) and
+		// steering spins the bike at airSpinRate. Bikes only.
+		bool  rampRiding = false;
+		float airSpinRate = 300.0f;     // deg/s yaw while airborne with full steer
 		float crashRemountDelay = 2.5f; // seconds before a crashed bike can be remounted
 
 		// Mounted first-person camera. cameraOffset is the rider's eye in the
@@ -113,6 +120,12 @@ namespace HexEngine
 		float engineVolMax = 1.0f;        // engine volume at top speed
 		float windVolMax = 0.5f;          // wind volume at top speed
 		float skidVolume = 0.7f;          // tyre-skid volume when fully sliding
+		// Bicycles: drivetrain layers. Pedal (chain whir) while pedalling, the
+		// freewheel's pawl clicks while coasting - its pitch follows wheel speed.
+		std::string pedalSoundPath;       // looping chain/drivetrain while pedalling
+		std::string freewheelSoundPath;   // looping freewheel ratchet (clip = 40 clicks/s at pitch 0)
+		float pedalVolume = 0.45f;
+		float freewheelVolume = 0.4f;
 	};
 
 	// A physics-driven, arcade-forward drivable vehicle. The bike is the first
@@ -195,6 +208,19 @@ namespace HexEngine
 		void AddCameraShake(float amount) { _camShake = std::min(1.5f, _camShake + std::max(0.0f, amount)); }
 		// Edge-triggered: true ONCE after the bike lands from a real drop (hop/kerb).
 		bool ConsumeLanding(float& impactSpeed) { const bool l = _landingEvent; _landingEvent = false; impactSpeed = _landingSpeed; return l; }
+		// Tricks (skate park scoring): the air just finished. Edge-triggered and
+		// separate from ConsumeLanding so the two consumers don't race.
+		struct AirResult
+		{
+			float seconds = 0.0f;       // time off the ground
+			float height = 0.0f;        // peak above the take-off point (m)
+			float spinDegrees = 0.0f;   // signed yaw turned in the air
+			bool  clean = true;         // false when the landing threw the rider
+		};
+		bool ConsumeAirResult(AirResult& out) { const bool r = _airResultEvent; _airResultEvent = false; out = _airResult; return r; }
+		bool IsAirborne() const { return _airborneTime > 0.0f; }
+		float GetAirborneSeconds() const { return _airborneTime; }
+		float GetAirSpinDegrees() const { return _airSpinDegrees; }
 		DriveTuning& GetTuning() { return _tuning; }
 		const DriveTuning& GetTuning() const { return _tuning; }
 
@@ -348,5 +374,15 @@ namespace HexEngine
 		bool _vehicleAudioActive = false;
 		bool _skidActive = false;
 		float _lateralSlip = 0.0f;                   // |sideways speed| this frame, for skid
+		std::shared_ptr<SoundEffect> _pedalMaster, _pedalInst;
+		std::shared_ptr<SoundEffect> _freewheelMaster, _freewheelInst;
+		float _pedalGain = 0.0f;                     // smoothed 0..1 layer gains (no clicks on switch)
+		float _freewheelGain = 0.0f;
+		// Air tracking for tricks (runtime).
+		float _airSpinDegrees = 0.0f;
+		float _takeoffY = 0.0f;
+		float _airPeakY = 0.0f;
+		AirResult _airResult;
+		bool _airResultEvent = false;
 	};
 }

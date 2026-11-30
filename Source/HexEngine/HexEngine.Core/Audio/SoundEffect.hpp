@@ -19,6 +19,7 @@ namespace HexEngine
 
 		virtual void Destroy() override
 		{
+			_instance2D.reset();
 			_wavData.release();
 			_effect.reset();
 			_instance.reset();
@@ -53,5 +54,15 @@ namespace HexEngine
 		bool _is3D = false;
 		std::unique_ptr<uint8_t[]> _wavData;
 		float _radius = 0.0f;
+		// A "world" sound (positional, or looping): scaled by the AudioManager's
+		// world volume so the game can silence the world behind its front end
+		// while UI one-shots and music carry on. Appended: keeps the old layout.
+		bool _worldSound = false;
+		bool _inWorldList = false;
+		// 2D playback (UI one-shots, beds played without a position) uses its own
+		// plain voice: a 3D voice also feeds the room reverb, at full level when
+		// no Apply3D sets its send. Created on the first 2D Play/Loop.
+		std::unique_ptr<dx::SoundEffectInstance> _instance2D;
+		dx::SoundEffectInstance* Active() const { return (!_is3D && _instance2D) ? _instance2D.get() : _instance.get(); }
 	};
 }

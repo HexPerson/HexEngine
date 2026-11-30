@@ -166,15 +166,18 @@ namespace HexEngine
 		//
 		SAFE_DELETE(_fileSystem);
 
+		// Plugin interfaces belong to their plugins (freed in UnloadAllPlugins
+		// below) - see Game3DEnvironment::Destroy. Deleting them here too was a
+		// double free on shutdown.
 		_compressionProvider->Destroy();
-		SAFE_DELETE(_compressionProvider);
+		_compressionProvider = nullptr;
 		SAFE_DELETE(_timeManager);
 		SAFE_DELETE(_classRegistry);
 
 		if (_physicsSystem)
 		{
 			_physicsSystem->Destroy();
-			delete _physicsSystem;
+			_physicsSystem = nullptr;
 		}
 
 		_pluginSystem->UnloadAllPlugins();

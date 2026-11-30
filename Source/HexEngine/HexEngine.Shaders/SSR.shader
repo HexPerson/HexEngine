@@ -19,6 +19,9 @@
 		// DDGI probe irradiance - the miss fallback while DDGI owns GI
 		// (SceneRenderer binds b8/t56-t64 only then; unbound reads zero).
 		DDGICommon
+		// DDGI ray-tracing BVH t52-t55 for the ray-traced miss fallback
+		// bound only while complete and r_ssrRtFallback is on - unbound = skipped
+		RtCommon
 }
 "VertexShader"
 {
@@ -189,6 +192,55 @@
 	// in directions where SSR didn't find a screen-space hit. Steps until the voxel field becomes
 	// opaque or we leave all clipmaps.
 	float3 ConeTraceVoxelGI(float3 originWs, float3 rayDir, out float traceDistance);
+
+	// Ray-traced reflection fallback. SSR can only reflect what is on screen;
+	// a ray that leaves the screen, or runs behind something, used to fall
+	// straight to the blurry environment atlas (a room-average probe or the
+	// sky). Trace it through the DDGI BVH instead and light the hit the way
+	// DDGITrace lights a probe ray's hit: albedo * (sun with a shadow ray +
+	// probe irradiance at the hit, at the GI's apply intensity) + emissive,
+	// fogged toward the sky with distance. false = nothing within reach (or
+	// the inside of geometry): the environment fill takes over as before.
+	static const float kSsrRtMaxDistance = 80.0f;
+
+	bool SsrRtReflection(float3 worldPos, float3 worldNormal, float3 rayDir, out float3 radiance, out float hitT)
+	{
+		radiance = 0.0f.xxx;
+		hitT = 0.0f;
+		// Needs the probes (hit lighting) and a bound, non-empty TLAS.
+		if (g_ddgiCascade[0].dims.w <= 0)
+			return false;
+		uint tlasNodes = 0, tlasStride = 0;
+		g_rtTlasNodes.GetDimensions(tlasNodes, tlasStride);
+		if (tlasNodes == 0)
+			return false;
+
+		const float3 origin = worldPos + worldNormal * 0.05f;
+		const RtHit hit = RtTrace(origin, rayDir, kSsrRtMaxDistance, false);
+		if (hit.instance == 0xffffffffu)
+			return false;
+		const RtSurface s = RtGetSurface(hit, origin, rayDir);
+		if (!s.frontFace)
+			return false;
+
+		const float3 n = normalize(s.normal);
+		float3 irradiance = DdgiSampleIrradiance(s.position, n, -rayDir) * g_ddgiParams2.y;
+		const float3 toSun = -normalize(g_lightDirection.xyz);
+		const float ndotl = dot(n, toSun);
+		if (ndotl > 0.0f && g_globalLight.x > 0.0f && !RtOccluded(s.position + n * 0.02f, toSun, 1e4f))
+			irradiance += getSunColour() * ndotl * g_globalLight.x * g_ddgiParams1.w;
+		radiance = s.albedo * irradiance + s.emissive * g_ddgiParams1.y;
+
+		// Distance fog toward the sky along the ray (screen hits sample the
+		// already-fogged beauty; this keeps far traced hits from reading clearer).
+		const float fogExt = max(g_atmosphere.fogDensity + g_atmosphere.fogHeightDensity, 0.0f);
+		const float fogAmount = 1.0f - exp(-fogExt * max(hit.t - g_atmosphere.fogStartDistance, 0.0f));
+		const float3 fogColour = SampleEnvAtlas(g_ssrSkyEnvAtlas, g_textureSampler, rayDir, 1.0f) * g_iblSkySpecular;
+		radiance = lerp(radiance, fogColour, saturate(fogAmount));
+		radiance = max(radiance, 0.0f.xxx);
+		hitT = hit.t;
+		return true;
+	}
 
 	// Off-screen / missed-ray radiance. With DDGI active the voxel field is
 	// not updated (frozen), so use the probes' irradiance around the ray
@@ -1007,6 +1059,22 @@
 			return float4(hit.colour, 1.0f);
 		}
 
+		// Ray-traced fallback: the screen had nothing for this ray, but the
+		// world does (the far side of a street, the building behind the camera,
+		// a facade a puddle should mirror). Real geometry beats the environment
+		// atlas whenever the BVH has it.
+		{
+			float3 rtRadiance;
+			float rtT;
+			if (SsrRtReflection(worldPos, worldNormal, rayDir, rtRadiance, rtT))
+			{
+				didReflect = true;
+				hitDistance = max(rtT, 0.5f);
+				pathId = 4.0f;
+				return float4(rtRadiance, 1.0f);
+			}
+		}
+
 		// Composition path: a ray that finds nothing returns the ENVIRONMENT along
 		// its own direction, right here, rather than leaving a hole for the
 		// resolve to patch afterwards.
@@ -1424,7 +1492,8 @@
 			{
 				const float3 classify = (specPathId < 0.5f) ? float3(1, 0, 0)
 					: (specPathId < 1.5f) ? float3(0, 1, 0)
-					: (specPathId < 2.5f) ? float3(0, 0, 1) : float3(1, 1, 0);
+					: (specPathId < 2.5f) ? float3(0, 0, 1)
+					: (specPathId < 3.5f) ? float3(1, 1, 0) : float3(1, 0, 1);   // 4 = ray traced (magenta)
 				ssr.spec = float4(classify, 1.0f);
 			}
 			else if (g_ssrDebugSkyHits < 2.5f)

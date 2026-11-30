@@ -57,6 +57,8 @@ AmbientSoundscapeComponent::AmbientSoundscapeComponent(HexEngine::Entity* entity
 		_bellRadius = copy->_bellRadius;
 		_bellFirstHour = copy->_bellFirstHour;
 		_bellLastHour = copy->_bellLastHour;
+		_bellCountHours = copy->_bellCountHours;
+		_bellStrikeInterval = copy->_bellStrikeInterval;
 	}
 }
 
@@ -90,6 +92,7 @@ void AmbientSoundscapeComponent::StopAll()
 	_oneShotTimers.clear();
 	_trafficDensity = 0.0f;
 	_lastBellHour = -1;
+	_bellStrikesLeft = 0;
 }
 
 std::shared_ptr<HexEngine::SoundEffect> AmbientSoundscapeComponent::MakeVoice(const std::string& path)
@@ -231,7 +234,7 @@ void AmbientSoundscapeComponent::Update(float frameTime)
 	UpdateBeds(targets, dt);
 	UpdateEmitters(scene, listener, dt);
 	UpdateOneShots(zoneWeights, listener, dt);
-	UpdateHourBell(scene, hour);
+	UpdateHourBell(scene, hour, dt);
 }
 
 void AmbientSoundscapeComponent::UpdateIndoor(HexEngine::Scene* scene, HexEngine::Entity* listenerEntity, const math::Vector3& listener, float dt)
@@ -439,10 +442,20 @@ void AmbientSoundscapeComponent::UpdateOneShots(const std::vector<std::pair<Ambi
 	}
 }
 
-void AmbientSoundscapeComponent::UpdateHourBell(HexEngine::Scene* scene, float hour)
+void AmbientSoundscapeComponent::UpdateHourBell(HexEngine::Scene* scene, float hour, float dt)
 {
 	if (_hourBell.empty())
 		return;
+
+	// Chimes still to strike for the hour that just turned.
+	if (_bellStrikesLeft > 0 && (_bellStrikeTimer -= dt) <= 0.0f)
+	{
+		const float exteriorScale = 1.0f + (_indoorExteriorScale - 1.0f) * _indoor;
+		PlayOneShot(_hourBell, _bellPos, _bellVolume * exteriorScale * _masterVolume, _bellRadius);
+		--_bellStrikesLeft;
+		_bellStrikeTimer = std::max(0.5f, _bellStrikeInterval);
+	}
+
 	const int32_t h = ((int32_t)std::floor(hour) % 24 + 24) % 24;
 	if (_lastBellHour < 0)
 	{
@@ -455,13 +468,14 @@ void AmbientSoundscapeComponent::UpdateHourBell(HexEngine::Scene* scene, float h
 	if (h < _bellFirstHour || h > _bellLastHour)
 		return;
 
-	math::Vector3 pos;
 	if (auto* bell = !_bellEntityName.empty() ? scene->GetEntityByName(_bellEntityName) : nullptr; bell != nullptr)
-		pos = bell->GetWorldTM().Translation() + math::Vector3(0.0f, 20.0f, 0.0f);
+		_bellPos = bell->GetWorldTM().Translation() + math::Vector3(0.0f, 20.0f, 0.0f);
 	else if (auto* camera = scene->GetMainCamera(); camera != nullptr && camera->GetEntity() != nullptr)
-		pos = camera->GetEntity()->GetWorldTM().Translation() + math::Vector3(0.0f, 30.0f, -150.0f);
-	const float exteriorScale = 1.0f + (_indoorExteriorScale - 1.0f) * _indoor;
-	PlayOneShot(_hourBell, pos, _bellVolume * exteriorScale * _masterVolume, _bellRadius);
+		_bellPos = camera->GetEntity()->GetWorldTM().Translation() + math::Vector3(0.0f, 30.0f, -150.0f);
+	// Strike the hour on a 12-hour clock: 1 pm = one chime, noon/midnight = twelve.
+	const int32_t h12 = h % 12 == 0 ? 12 : h % 12;
+	_bellStrikesLeft = _bellCountHours ? h12 : 1;
+	_bellStrikeTimer = 0.0f;
 }
 
 void AmbientSoundscapeComponent::PlayOneShot(const std::string& path, const math::Vector3& position, float volume, float radius)
@@ -502,6 +516,8 @@ void AmbientSoundscapeComponent::Serialize(json& data, HexEngine::JsonFile* file
 	file->Serialize(data, "_bellRadius", _bellRadius);
 	file->Serialize(data, "_bellFirstHour", _bellFirstHour);
 	file->Serialize(data, "_bellLastHour", _bellLastHour);
+	file->Serialize(data, "_bellCountHours", _bellCountHours);
+	file->Serialize(data, "_bellStrikeInterval", _bellStrikeInterval);
 }
 
 void AmbientSoundscapeComponent::Deserialize(json& data, HexEngine::JsonFile* file, uint32_t mask)
@@ -526,6 +542,8 @@ void AmbientSoundscapeComponent::Deserialize(json& data, HexEngine::JsonFile* fi
 	file->Deserialize(data, "_bellRadius", _bellRadius);
 	file->Deserialize(data, "_bellFirstHour", _bellFirstHour);
 	file->Deserialize(data, "_bellLastHour", _bellLastHour);
+	file->Deserialize(data, "_bellCountHours", _bellCountHours);
+	file->Deserialize(data, "_bellStrikeInterval", _bellStrikeInterval);
 }
 
 bool AmbientSoundscapeComponent::CreateWidget(HexEngine::ComponentWidget* widget)
@@ -567,5 +585,7 @@ bool AmbientSoundscapeComponent::CreateWidget(HexEngine::ComponentWidget* widget
 	new DragFloat(widget, widget->GetNextPos(), Point(w, 18), L"Bell Radius (m)", &_bellRadius, 10.0f, 3000.0f, 5.0f, 0);
 	new DragInt(widget, widget->GetNextPos(), Point(w, 18), L"Bell First Hour", &_bellFirstHour, 0, 23, 1);
 	new DragInt(widget, widget->GetNextPos(), Point(w, 18), L"Bell Last Hour", &_bellLastHour, 0, 23, 1);
+	new Checkbox(widget, widget->GetNextPos(), Point(w, 18), L"Bell strikes the hour", &_bellCountHours);
+	new DragFloat(widget, widget->GetNextPos(), Point(w, 18), L"Bell strike interval (s)", &_bellStrikeInterval, 0.5f, 8.0f, 0.1f, 1);
 	return true;
 }

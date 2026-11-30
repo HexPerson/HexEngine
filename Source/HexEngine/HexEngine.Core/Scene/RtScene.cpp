@@ -1,5 +1,6 @@
 #include "RtScene.hpp"
 #include "../HexEngine.hpp"
+#include "../Physics/RayMath.hpp"
 #include "../Entity/Component/SkeletalAnimationComponent.hpp"
 #include "../Entity/Component/StaticMeshComponent.hpp"
 #include "../Graphics/Material.hpp"
@@ -345,6 +346,11 @@ namespace HexEngine
 			const math::Vector3 p0(verts[i0]._position.x, verts[i0]._position.y, verts[i0]._position.z);
 			math::Vector3 p1(verts[i1]._position.x, verts[i1]._position.y, verts[i1]._position.z);
 			math::Vector3 p2(verts[i2]._position.x, verts[i2]._position.y, verts[i2]._position.z);
+			// Non-finite vertices would poison the BVH bounds (and the SAH binning).
+			if (!RayMath::IsFinite(p0.x) || !RayMath::IsFinite(p0.y) || !RayMath::IsFinite(p0.z) ||
+				!RayMath::IsFinite(p1.x) || !RayMath::IsFinite(p1.y) || !RayMath::IsFinite(p1.z) ||
+				!RayMath::IsFinite(p2.x) || !RayMath::IsFinite(p2.y) || !RayMath::IsFinite(p2.z))
+				continue;
 			math::Vector3 e1 = p1 - p0;
 			math::Vector3 e2 = p2 - p0;
 			math::Vector3 flat = e1.Cross(e2);
@@ -535,6 +541,15 @@ namespace HexEngine
 			const uint64_t version = entity->GetTransformVersion();
 			if (version == li.transformVersion)
 				continue;
+			// A physics blow-up can leave a mover with a NaN pose: rebuild (which
+			// leaves it out) rather than refit a NaN box into the TLAS.
+			{
+				const math::Matrix& w = entity->GetWorldTM();
+				for (int r = 0; r < 4; ++r)
+					for (int c = 0; c < 4; ++c)
+						if (!RayMath::IsFinite(w.m[r][c]))
+							return false;
+			}
 			li.transformVersion = version;
 			FillInstance(entity->GetWorldTM(), *li.blas, _instancesCpu[i], li.bmin, li.bmax, li.entity.index + 1u);
 			changed = true;
@@ -658,6 +673,15 @@ namespace HexEngine
 				budget -= static_cast<int64_t>(entry.triCount) + 1;
 				if (!ok)
 					continue;
+			}
+			{
+				const math::Matrix& w = entity->GetWorldTM();
+				bool finite = true;
+				for (int r = 0; r < 4 && finite; ++r)
+					for (int c = 0; c < 4 && finite; ++c)
+						finite = RayMath::IsFinite(w.m[r][c]);
+				if (!finite)
+					continue;   // NaN pose (physics blow-up): not traceable this rebuild
 			}
 			LiveInstance li;
 			li.entity = entity->GetId();

@@ -78,6 +78,7 @@ TransitVehicleComponent::TransitVehicleComponent(HexEngine::Entity* entity, Tran
 		_doorBoxes = copy->_doorBoxes;
 		_doorExits = copy->_doorExits;
 		_standSpots = copy->_standSpots;
+		_seatSpots = copy->_seatSpots;
 		_doorSlides = copy->_doorSlides;
 		_doorMeshPrefix = copy->_doorMeshPrefix;
 		_doorPartSlides = copy->_doorPartSlides;
@@ -583,7 +584,18 @@ bool TransitVehicleComponent::BoardAgent(RoutineAgentComponent* agent, const std
 		if (p.agentName == name)
 			return true;
 
-	// First free spot.
+	// A free seat first (spread out: picked per person, not front to back), then
+	// the first free standing spot.
+	const int32_t seatCount = (int32_t)(_seatSpots.size() / 5);
+	std::vector<int32_t> freeSeats;
+	for (int32_t s = 0; s < seatCount; ++s)
+	{
+		bool taken = false;
+		for (const auto& q : _passengers)
+			taken = taken || q.seat == s;
+		if (!taken)
+			freeSeats.push_back(s);
+	}
 	const int32_t spotCount = std::max<int32_t>(1, (int32_t)(_standSpots.size() / 3));
 	std::vector<bool> used((size_t)spotCount, false);
 	for (const auto& p : _passengers)
@@ -600,16 +612,27 @@ bool TransitVehicleComponent::BoardAgent(RoutineAgentComponent* agent, const std
 	// Mostly facing forward, some sideways, deterministic per person.
 	const uint32_t h = HashName(name);
 	p.yaw = ((float)(h % 5u) - 2.0f) * 0.45f;
+	if (!freeSeats.empty())
+		p.seat = freeSeats[(size_t)((h >> 3) % (uint32_t)freeSeats.size())];
 	_passengers.push_back(p);
 
 	if (auto* nav = agent->GetEntity()->GetComponent<HexEngine::NavigationComponent>())
 		nav->ClearPath();
 	SetRiderCollision(agent->GetEntity(), false);
-	LOG_INFO("TransitVehicle '%s': '%s' boards (%d aboard)", GetEntity()->GetName().c_str(), name.c_str(), (int32_t)_passengers.size());
+	LOG_INFO("TransitVehicle '%s': '%s' boards (%d aboard, %s)", GetEntity()->GetName().c_str(), name.c_str(), (int32_t)_passengers.size(),
+		p.seat >= 0 ? "seated" : "standing");
 	agent->SetTransitVehicleName(GetEntity()->GetName());
 	agent->SetTransitPhase(RoutineAgentComponent::TransitPhase::Riding);
 	UpdatePassengers();
 	return true;
+}
+
+bool TransitVehicleComponent::IsPassengerSeated(const std::string& agentName) const
+{
+	for (const auto& p : _passengers)
+		if (p.agentName == agentName)
+			return p.seat >= 0 && p.seat < (int32_t)(_seatSpots.size() / 5);
+	return false;
 }
 
 void TransitVehicleComponent::AlightAgent(RoutineAgentComponent* agent)
@@ -691,7 +714,21 @@ void TransitVehicleComponent::UpdatePassengers()
 			continue;
 		}
 		math::Vector3 local = math::Vector3::Zero;
-		if (spotCount > 0)
+		float yaw = vehicleYaw + p.yaw;
+		if (p.seat >= 0 && p.seat < (int32_t)(_seatSpots.size() / 5))
+		{
+			// Seated: the sitting clip's hips are kSeatHipHeight above its root,
+			// so the root goes that far below the cushion. Facing goes through
+			// the vehicle matrix too (the kit bus is mirrored for left-hand traffic).
+			constexpr float kSeatHipHeight = 0.45f;
+			const float* s = &_seatSpots[(size_t)p.seat * 5];
+			local = math::Vector3(s[0], s[1] - kSeatHipHeight, s[2]);
+			math::Vector3 face = math::Vector3::TransformNormal(math::Vector3(s[3], 0.0f, s[4]), tm);
+			face.y = 0.0f;
+			if (face.LengthSquared() > 1e-6f)
+				yaw = atan2f(face.x, face.z);
+		}
+		else if (spotCount > 0)
 		{
 			const int32_t s = p.spot % spotCount;
 			local = math::Vector3(_standSpots[s * 3], _standSpots[s * 3 + 1], _standSpots[s * 3 + 2]);
@@ -700,7 +737,7 @@ void TransitVehicleComponent::UpdatePassengers()
 		{
 			const math::Vector3 world = math::Vector3::Transform(local, tm);
 			tf->SetPosition(e->GetParent() != nullptr ? math::Vector3::Transform(world, e->GetParent()->GetWorldTMInvert()) : world);
-			tf->SetRotation(math::Quaternion::CreateFromYawPitchRoll(vehicleYaw + p.yaw, 0.0f, 0.0f));
+			tf->SetRotation(math::Quaternion::CreateFromYawPitchRoll(yaw, 0.0f, 0.0f));
 		}
 		++i;
 	}
@@ -1029,6 +1066,13 @@ void TransitVehicleComponent::OnRenderEditorGizmo(bool isSelected, bool& isHover
 		const math::Vector3 p = math::Vector3::Transform(math::Vector3(_doorExits[i * 3], _doorExits[i * 3 + 1], _doorExits[i * 3 + 2]), tm);
 		HexEngine::g_pEnv->_debugRenderer->DrawLine(p, p + math::Vector3(0, 2.2f, 0), math::Color(1.0f, 1.0f, 0.2f, 0.9f));
 	}
+	for (size_t i = 0; (i + 1) * 5 <= _seatSpots.size(); ++i)
+	{
+		const float* s = &_seatSpots[i * 5];
+		const math::Vector3 p = math::Vector3::Transform(math::Vector3(s[0], s[1], s[2]), tm);
+		const math::Vector3 f = math::Vector3::Transform(math::Vector3(s[0] + s[3] * 0.3f, s[1], s[2] + s[4] * 0.3f), tm);
+		HexEngine::g_pEnv->_debugRenderer->DrawLine(p, f, math::Color(0.6f, 0.5f, 1.0f, 0.9f));
+	}
 }
 
 void TransitVehicleComponent::Serialize(json& data, HexEngine::JsonFile* file)
@@ -1037,6 +1081,7 @@ void TransitVehicleComponent::Serialize(json& data, HexEngine::JsonFile* file)
 	file->Serialize(data, "_doorBoxes", _doorBoxes);
 	file->Serialize(data, "_doorExits", _doorExits);
 	file->Serialize(data, "_standSpots", _standSpots);
+	file->Serialize(data, "_seatSpots", _seatSpots);
 	file->Serialize(data, "_doorSlides", _doorSlides);
 	file->Serialize(data, "_doorMeshPrefix", _doorMeshPrefix);
 	file->Serialize(data, "_doorPartSlides", _doorPartSlides);
@@ -1058,6 +1103,7 @@ void TransitVehicleComponent::Deserialize(json& data, HexEngine::JsonFile* file,
 	file->Deserialize(data, "_doorBoxes", _doorBoxes);
 	file->Deserialize(data, "_doorExits", _doorExits);
 	file->Deserialize(data, "_standSpots", _standSpots);
+	file->Deserialize(data, "_seatSpots", _seatSpots);
 	file->Deserialize(data, "_doorSlides", _doorSlides);
 	file->Deserialize(data, "_doorMeshPrefix", _doorMeshPrefix);
 	file->Deserialize(data, "_doorPartSlides", _doorPartSlides);

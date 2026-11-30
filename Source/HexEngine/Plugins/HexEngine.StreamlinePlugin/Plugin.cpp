@@ -26,6 +26,12 @@ StreamlinePlugin::StreamlinePlugin()
 /// </summary>
 void StreamlinePlugin::Destroy()
 {
+	// Nothing else calls Streamline::Destroy, so slShutdown never ran: the
+	// sl.interposer worker thread kept running after this DLL was freed and
+	// called LogCallback in the unloaded module (release game crashed on quit).
+	// Plugins unload in reverse load order, so the D3D device is still alive.
+	if (_streamline != nullptr)
+		_streamline->Destroy();
 	SAFE_DELETE(_streamline);
 }
 

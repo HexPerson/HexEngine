@@ -311,6 +311,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
   <ItemGroup>
     <ClInclude Include="Audio\AudioManager.hpp" />
     <ClInclude Include="Audio\SoundEffect.hpp" />
+    <ClInclude Include="Audio\MusicStream.hpp" />
     <ClInclude Include="Entity\Component\InstancedStaticMeshComponent.hpp" />
     <ClInclude Include="Entity\Component\NavigationComponent.hpp" />
     <ClInclude Include="Entity\Component\NetworkComponent.hpp" />
@@ -571,6 +572,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
   <ItemGroup>
     <ClCompile Include="Audio\AudioManager.cpp" />
     <ClCompile Include="Audio\SoundEffect.cpp" />
+    <ClCompile Include="Audio\MusicStream.cpp" />
     <ClCompile Include="Entity\Component\InstancedStaticMeshComponent.cpp" />
     <ClCompile Include="Entity\Component\NavigationComponent.cpp" />
     <ClCompile Include="Entity\Component\NetworkComponent.cpp" />

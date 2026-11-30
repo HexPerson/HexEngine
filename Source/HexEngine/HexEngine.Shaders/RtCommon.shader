@@ -65,6 +65,17 @@
 	};
 
 	static const float kRtNoHit = 1e30f;
+	// Hang guards. The traversals below trust the BVH; a stale or partly
+	// uploaded buffer (zeroed nodes point their children back at the root)
+	// made the stack oscillate forever and hung the GPU hard enough that the
+	// driver reset failed (0x116). These caps bound the work per ray no
+	// matter what the buffers hold. The CPU builder makes leaves of <= 4
+	// triangles / 2 instances (16 when a node cannot be split) and trees a
+	// few dozen levels deep, so honest data never reaches them.
+	static const uint kRtMaxBlasVisits = 512u;
+	static const uint kRtMaxTlasVisits = 256u;
+	static const uint kRtMaxLeafTris = 32u;
+	static const uint kRtMaxLeafInstances = 8u;
 
 	float RtSlab(float3 bmin, float3 bmax, float3 origin, float3 invDir, float tMax)
 	{
@@ -143,17 +154,20 @@
 		uint stack[32];
 		uint sp = 0;
 		stack[sp++] = 0;
+		uint visits = 0;
 		[loop]
-		while (sp > 0)
+		while (sp > 0 && visits < kRtMaxBlasVisits)
 		{
+			++visits;
 			const uint nodeIndex = stack[--sp];
 			const RtNode node = g_rtBlasNodes[inst.blasNodeOffset + nodeIndex];
 			if (RtSlab(node.bmin, node.bmax, o, invD, hit.t) >= kRtNoHit)
 				continue;
 			if (node.count > 0)
 			{
+				const uint leafCount = min(node.count, kRtMaxLeafTris);
 				[loop]
-				for (uint i = 0; i < node.count; ++i)
+				for (uint i = 0; i < leafCount; ++i)
 				{
 					const uint triIndex = inst.blasTriOffset + node.leftFirst + i;
 					float2 bary;
@@ -206,17 +220,20 @@
 		uint stack[32];
 		uint sp = 0;
 		stack[sp++] = 0;
+		uint visits = 0;
 		[loop]
-		while (sp > 0)
+		while (sp > 0 && visits < kRtMaxTlasVisits)
 		{
+			++visits;
 			const uint nodeIndex = stack[--sp];
 			const RtNode node = g_rtTlasNodes[nodeIndex];
 			if (RtSlab(node.bmin, node.bmax, origin, invD, hit.t) >= kRtNoHit)
 				continue;
 			if (node.count > 0)
 			{
+				const uint leafCount = min(node.count, kRtMaxLeafInstances);
 				[loop]
-				for (uint i = 0; i < node.count; ++i)
+				for (uint i = 0; i < leafCount; ++i)
 				{
 					const uint instIndex = node.leftFirst + i;
 					const RtInstance inst = g_rtInstances[instIndex];

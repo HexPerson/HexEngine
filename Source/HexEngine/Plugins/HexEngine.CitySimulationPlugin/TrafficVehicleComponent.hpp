@@ -13,6 +13,9 @@ public:
 	virtual ~TrafficVehicleComponent();
 
 	virtual void Update(float frameTime) override;
+	// The driver is placed after the car has moved this frame (no lag/slide).
+	virtual bool WantsPostUpdate() const override { return !_driverName.empty(); }
+	virtual void PostUpdate(float frameTime) override;
 	virtual void Serialize(json& data, HexEngine::JsonFile* file) override;
 	virtual void Deserialize(json& data, HexEngine::JsonFile* file, uint32_t mask = 0) override;
 	virtual bool CreateWidget(HexEngine::ComponentWidget* widget) override;
@@ -47,6 +50,13 @@ public:
 		return total;
 	}
 	bool IsHeld() const { return _held; }
+	// The routine agent driving this car sits visibly in the driver's seat and is
+	// carried with it (instead of being hidden). The seat comes from the kit
+	// model's steering wheel; false = no seat known for this model (hide instead).
+	// nullptr clears it.
+	bool SetDriver(HexEngine::Entity* driver);
+	const std::string& GetDriverName() const { return _driverName; }
+	bool HasDriverSeat();
 	// Stopped for a traffic signal, or queued behind a car that is: an expected wait.
 	bool IsQueuedAtSignal() const { return _queuedAtSignal; }
 	// Off-lane legs for the NEXT RestartPath of a waypoint route: leadIn is driven
@@ -282,5 +292,12 @@ private:
 	size_t _leadOutStart = std::numeric_limits<size_t>::max();
 	size_t _reverseUntilIndex = 0;
 	float _offLaneSpeed = 4.5f;
+
+	// --- Visible driver (runtime) ---
+	bool ResolveDriverSeat();
+	void PlaceDriver();
+	std::string _driverName;
+	int32_t _driverSeatState = -1;			// -1 not looked up, 0 none, 1 _driverSeatLocal valid
+	math::Vector3 _driverSeatLocal = math::Vector3::Zero;	// sitting-clip ROOT, model space
 };
 

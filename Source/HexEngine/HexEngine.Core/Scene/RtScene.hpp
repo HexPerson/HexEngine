@@ -79,7 +79,16 @@ namespace HexEngine
 
 		/** Build/refresh for this frame. Returns true when traceable. */
 		bool Update(Scene* scene, const math::Vector3& cameraPosition);
-		bool IsReady() const { return _tlasNodeCount > 0 && _instanceCount > 0; }
+		// Traceable only when every buffer exists and holds ALL its data: a
+		// buffer that failed to (re)allocate reads as zeros on the GPU, and
+		// zeroed nodes send the traversal round in circles (GPU hang).
+		bool IsReady() const
+		{
+			return _tlasNodeCount > 0 && _instanceCount > 0 &&
+				_tlasBuffer != nullptr && _instanceBuffer != nullptr && _blasNodeBuffer != nullptr && _triBuffer != nullptr &&
+				_tlasCapacity >= _tlasNodeCount && _instanceCapacity >= _instanceCount &&
+				_uploadedNodes == static_cast<uint32_t>(_blasNodes.size()) && _uploadedTris == static_cast<uint32_t>(_tris.size());
+		}
 
 		/** Bind t20-t23 for a compute / pixel pass. */
 		void BindCS(ID3D11DeviceContext* context) const;

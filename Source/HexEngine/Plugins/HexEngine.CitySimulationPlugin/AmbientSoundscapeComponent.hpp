@@ -60,7 +60,7 @@ private:
 	void UpdateBeds(const std::unordered_map<std::string, float>& targets, float frameTime);
 	void UpdateEmitters(HexEngine::Scene* scene, const math::Vector3& listener, float frameTime);
 	void UpdateOneShots(const std::vector<std::pair<AmbientZoneComponent*, float>>& zoneWeights, const math::Vector3& listener, float frameTime);
-	void UpdateHourBell(HexEngine::Scene* scene, float hour);
+	void UpdateHourBell(HexEngine::Scene* scene, float hour, float dt);
 	void PlayOneShot(const std::string& path, const math::Vector3& position, float volume, float radius);
 
 	// --- authored ---
@@ -85,6 +85,8 @@ private:
 	float _bellRadius = 700.0f;
 	int32_t _bellFirstHour = 7;
 	int32_t _bellLastHour = 22;
+	bool _bellCountHours = true;         // strike the hour (1-12 chimes); off = one chime
+	float _bellStrikeInterval = 2.6f;    // seconds between chimes
 
 	// --- runtime ---
 	bool _wasRunning = false;
@@ -99,6 +101,9 @@ private:
 	float _trafficCooldown = 0.0f;
 	float _emitterCooldown = 0.0f;
 	int32_t _lastBellHour = -1;
+	int32_t _bellStrikesLeft = 0;
+	float _bellStrikeTimer = 0.0f;
+	math::Vector3 _bellPos;
 	std::unordered_map<std::string, std::shared_ptr<HexEngine::SoundEffect>> _masters;
 	std::unordered_map<std::string, Voice> _beds;
 	std::unordered_map<AmbientEmitterComponent*, Voice> _emitterVoices;

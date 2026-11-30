@@ -280,8 +280,9 @@ namespace HexEngine
 				// Steam isn't running / app id mismatch / DRM rejected. Drop the
 				// provider so game code's "if (_steamworksProvider != null)"
 				// guards do the right thing.
+				// The object belongs to its plugin (freed when the plugin
+				// unloads) - deleting it here too was a double free on exit.
 				env->_steamworksProvider->Destroy();
-				delete env->_steamworksProvider;
 				env->_steamworksProvider = nullptr;
 			}
 		}
@@ -295,8 +296,7 @@ namespace HexEngine
 		{
 			if (!env->_networkSystem->Create())
 			{
-				env->_networkSystem->Destroy();
-				delete env->_networkSystem;
+				env->_networkSystem->Destroy();   // plugin-owned, see Steamworks above
 				env->_networkSystem = nullptr;
 			}
 		}
@@ -510,11 +510,25 @@ namespace HexEngine
 		else
 			SAFE_DELETE(_fileSystem);
 
+		// OWNERSHIP: an interface handed out by PluginSystem::CreateInterface
+		// belongs to its plugin, which deletes it in IPlugin::Destroy when
+		// UnloadAllPlugins runs (below). Here we only Destroy() it (release
+		// its resources in our order) and drop the pointer. Deleting them
+		// here as well was a double free - the release game crashed on quit
+		// in AssimpPlugin::Destroy, the first plugin to unload. Exceptions:
+		// the script engine (its plugin hands ownership over, see
+		// ScriptingPlugin::Destroy) and the in-engine DiffuseGIAOProvider
+		// fallbacks, which we allocate ourselves.
 		_modelImporter->Destroy();
-		SAFE_DELETE(_modelImporter);
+		_modelImporter = nullptr;
 
-		_ssaoProvider->Destroy();
-		SAFE_DELETE(_ssaoProvider);
+		if (_ssaoProvider != nullptr)
+		{
+			_ssaoProvider->Destroy();
+			if (dynamic_cast<DiffuseGIAOProvider*>(_ssaoProvider) != nullptr)
+				delete _ssaoProvider;   // in-engine fallback (no SSAO plugin)
+			_ssaoProvider = nullptr;
+		}
 
 		// Release the upscaler's GPU objects while the device is still alive; the
 		// object itself belongs to its plugin.
@@ -552,24 +566,24 @@ namespace HexEngine
 		if (_steamworksProvider != nullptr)
 		{
 			_steamworksProvider->Destroy();
-			SAFE_DELETE(_steamworksProvider);
+			_steamworksProvider = nullptr;   // plugin-owned
 		}
 
 		// Networking transport is optional (null when the plugin isn't loaded).
 		if (_networkSystem != nullptr)
 		{
 			_networkSystem->Destroy();
-			SAFE_DELETE(_networkSystem);
+			_networkSystem = nullptr;   // plugin-owned
 		}
 
 		_compressionProvider->Destroy();
-		SAFE_DELETE(_compressionProvider);
+		_compressionProvider = nullptr;   // plugin-owned
 
 		_fontImporter->Destroy();
-		SAFE_DELETE(_fontImporter);
+		_fontImporter = nullptr;   // plugin-owned
 
 		_navMeshProvider->Destroy();
-		SAFE_DELETE(_navMeshProvider);
+		_navMeshProvider = nullptr;   // plugin-owned
 
 		// After the scene manager (above): components release their script
 		// instances while the engine is still alive. Destroy() detaches any
@@ -591,16 +605,28 @@ namespace HexEngine
 		if (_physicsSystem)
 		{
 			_physicsSystem->Destroy();
-			delete _physicsSystem;
+			_physicsSystem = nullptr;   // plugin-owned
 		}
+
+		// GPU objects whose code lives in the renderer plugin go while it is
+		// still loaded (these used to be freed after UnloadAllPlugins, i.e.
+		// after its FreeLibrary).
+		IInputLayout::Destroy();
+		SAFE_DELETE(_shaderLoader);
+		if (_commandManager != nullptr && _commandManager->GetConsole() != nullptr)
+			_commandManager->GetConsole()->Destroy();   // console canvas render target
+
+		// Release the swap chain + device NOW, before plugins unload: they were
+		// created through Streamline's interposer (proxy objects whose code is
+		// in sl.interposer.dll), and the Streamline plugin unloads before the
+		// renderer plugin and frees the interposer. The device object itself
+		// is deleted by its plugin; its destructor's second Destroy() is a no-op.
+		if (_graphicsDevice != nullptr)
+			_graphicsDevice->Destroy();
 
 		_pluginSystem->UnloadAllPlugins();
 		SAFE_DELETE(_pluginSystem);
-
-		IInputLayout::Destroy();
-		SAFE_DELETE(_graphicsDevice);
-
-		SAFE_DELETE(_shaderLoader);
+		_graphicsDevice = nullptr;   // freed by its renderer plugin in UnloadAllPlugins
 		SAFE_DELETE(_prefabLoader);
 		SAFE_DELETE(_particleEffectLoader);
 
@@ -1075,7 +1101,7 @@ namespace HexEngine
 
 		if (_graphicsDevice->Create() == false)
 		{
-			SAFE_DELETE(_graphicsDevice);
+			_graphicsDevice = nullptr;   // owned by its renderer plugin
 			return false;
 		}
 

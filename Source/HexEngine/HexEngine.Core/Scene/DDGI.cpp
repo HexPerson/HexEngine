@@ -62,6 +62,7 @@ namespace HexEngine
 	HVar r_ddgiSkySaturation("r_ddgiSkySaturation", "Saturation of the sky light the probes gather (1 = the sky's true blue, 0 = neutral). Art control: at midday the saturated sky fill washed every surface blue; lowering it keeps the fill amount but lets the sun's warmth dominate. 0.6 = 2026-11-24 warm-midday pass", 0.6f, 0.0f, 1.5f);
 	HVar r_ddgiAO("r_ddgiAO", "Screen-space AO (HBAO+ plugin) on the DDGI probe term: contact shading the 1 m probe grid cannot resolve (0 = off)", 1.0f, 0.0f, 1.0f);
 	HVar r_rtDebug("r_rtDebug", "Ray tracer validation view: 1 raster agreement, 2 instance, 3 normal, 4 albedo, 5 emissive", 0, 0, 5);
+	HVar r_ssrRtFallback("r_ssrRtFallback", "SSR rays the screen cannot resolve are traced through the DDGI ray-tracing BVH (real off-screen geometry instead of the environment probe). Needs r_ddgi", true, false, true);
 
 	namespace
 	{
@@ -808,6 +809,7 @@ namespace HexEngine
 		{
 			ID3D11Buffer* nullCb = nullptr;
 			ctx->PSSetConstantBuffers(8, 1, &nullCb);
+			RtScene::UnbindPS(ctx);
 			return;
 		}
 		ID3D11ShaderResourceView* probeSrvs[9] = {
@@ -816,6 +818,21 @@ namespace HexEngine
 			_cascades[0].stateSrv, _cascades[1].stateSrv, _cascades[2].stateSrv };
 		ctx->PSSetShaderResources(56, 9, probeSrvs);
 		ctx->PSSetConstantBuffers(8, 1, &_constantBuffer);
+
+		// The BVH at t52-t55 for SSR's ray-traced fallback - only when it is
+		// complete (a partly uploaded scene reads zeros) and the cvar is on.
+		// Null binds read as an empty TLAS and the shader skips the path.
+		if (r_ssrRtFallback._val.b && _rt.IsReady())
+			_rt.BindPS(ctx);
+		else
+			RtScene::UnbindPS(ctx);
+	}
+
+	void DDGI::UnbindReflectionPS() const
+	{
+		if (g_pEnv == nullptr || g_pEnv->_graphicsDevice == nullptr || g_pEnv->_graphicsDevice->GetBackend() != GraphicsBackend::D3D11)
+			return;
+		RtScene::UnbindPS(Ctx());
 	}
 
 	void DDGI::DrawRtDebug(const GBuffer& gbuffer, ITexture2D* beautyTarget)

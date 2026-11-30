@@ -33,7 +33,8 @@
 		float4 g_cloudShadowMapAxisZ;  // xyz = map +V axis (world, horizontal)
 		float4 g_cloudShadowMapSun;    // xyz = sun direction (surface -> sun), w = shadow strength
 		// S5 cloud types. x = type bias (0 = force stratus, 0.5 = natural
-		// mix from the type field, 1 = force cumulus), y/z/w reserved.
+		// mix from the type field, 1 = force cumulus), y = adaptive light
+		// march (r_cloudAdaptiveLight, 1/0), z/w reserved.
 		// TAIL-APPENDED: every CloudConstants consumer recompiles together
 		// (VolumetricClouds, CloudShadowMap, Deferred, VolumetricScatterDensity).
 		float4 g_cloudParams6;

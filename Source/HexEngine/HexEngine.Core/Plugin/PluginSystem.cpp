@@ -257,8 +257,16 @@ namespace HexEngine
 	/// </summary>
 	void PluginSystem::UnloadAllPlugins()
 	{
-		for (auto& plugin : _plugins)
+		// Reverse load order (LIFO). A plugin's dependencies are loaded before
+		// it (LoadPlugin), and the renderer plugin before the plugins that make
+		// GPU objects through it, so this tears every plugin down while
+		// everything it uses is still loaded. Forward order unloaded the D3D11
+		// plugin first and the release game crashed on quit: the volumetric
+		// terrain plugin's global texture/shader shared_ptrs are released by
+		// its CRT on FreeLibrary and called into the already-freed renderer.
+		for (auto it = _plugins.rbegin(); it != _plugins.rend(); ++it)
 		{
+			auto& plugin = *it;
 			if(plugin.iface)
 				plugin.iface->Destroy();
 
