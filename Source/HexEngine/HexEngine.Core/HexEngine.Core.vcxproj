@@ -358,6 +358,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClInclude Include="GUI\Elements\MaterialDialog.hpp" />
     <ClInclude Include="GUI\Elements\MaterialGraphDialog.hpp" />
     <ClInclude Include="GUI\Elements\ParticleEffectDialog.hpp" />
+    <ClInclude Include="GUI\Elements\ConfirmDialog.hpp" />
     <ClInclude Include="GUI\Elements\MessageBox.hpp" />
     <ClInclude Include="GUI\Elements\AssetSearch.hpp" />
     <ClInclude Include="GUI\Elements\QuestionDialog.hpp" />
@@ -616,6 +617,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClCompile Include="GUI\Elements\MaterialDialog.cpp" />
     <ClCompile Include="GUI\Elements\MaterialGraphDialog.cpp" />
     <ClCompile Include="GUI\Elements\ParticleEffectDialog.cpp" />
+    <ClCompile Include="GUI\Elements\ConfirmDialog.cpp" />
     <ClCompile Include="GUI\Elements\MessageBox.cpp" />
     <ClCompile Include="GUI\Elements\AssetSearch.cpp" />
     <ClCompile Include="GUI\Elements\QuestionDialog.cpp" />

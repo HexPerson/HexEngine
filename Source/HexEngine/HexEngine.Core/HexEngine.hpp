@@ -61,6 +61,7 @@
 #include "GUI/UIManager.hpp"
 #include "GUI/Elements/Button.hpp"
 #include "GUI/Elements/Dialog.hpp"
+#include "GUI/Elements/ConfirmDialog.hpp"
 #include "GUI/Elements/GroupBox.hpp"
 #include "GUI/Elements/LineEdit.hpp"
 #include "GUI/Elements/ListBox.hpp"
