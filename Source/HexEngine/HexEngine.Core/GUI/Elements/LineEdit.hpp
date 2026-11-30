@@ -49,6 +49,14 @@ namespace HexEngine
 		std::wstring _uneditableText;
 
 	protected:
+		// Fires the SetOnInputFn callback with the current value, for
+		// subclasses that commit text through their own input handling.
+		void NotifyInputCommitted()
+		{
+			if (_onInputFn)
+				_onInputFn(this, _value);
+		}
+
 		bool _hovering = false;
 	};
 }

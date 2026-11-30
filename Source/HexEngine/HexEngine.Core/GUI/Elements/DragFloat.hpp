@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "Element.hpp"
@@ -6,6 +5,19 @@
 
 namespace HexEngine
 {
+	/**
+	 * Numeric float field with an optional slider.
+	 *
+	 *   [label]  [ value box ]  [====o-----]
+	 *
+	 * Value box: drag horizontally to scrub (scale per pixel, Shift = x0.1),
+	 * click without dragging to type a value (the text starts selected, so
+	 * typing replaces it). Enter or clicking away commits, Esc cancels.
+	 *
+	 * Track: click or drag anywhere along it to set the value directly. It is
+	 * only shown when the range is small enough to be useful as a slider and
+	 * the widget is wide enough; otherwise the value box fills the row.
+	 */
 	class HEX_API DragFloat : public LineEdit
 	{
 	public:
@@ -18,17 +30,31 @@ namespace HexEngine
 		void SetOnDrag(OnDrag fn);
 
 	private:
-		enum class DragMode : uint8_t
+		enum class Press : uint8_t
 		{
 			None,
-			Delta,
-			ThumbAbsolute
+			Field,	// mouse held on the value box: a click (-> edit) or a scrub
+			Track,	// mouse held on the slider track: absolute positioning
+		};
+
+		struct Layout
+		{
+			int32_t rowX = 0, rowY = 0, rowH = 0;
+			int32_t fieldX = 0, fieldW = 0;
+			bool hasTrack = false;
+			int32_t railX = 0, railW = 0;	// thumb centre travels railX..railX+railW
 		};
 
 		std::wstring FormatValue(float value) const;
 		void ApplyValue(float value, bool invokeCallback);
-		void CommitTextValue();
-		void ComputeSliderLayout(GuiRenderer* renderer, int32_t& boxX, int32_t& boxY, int32_t& boxW, int32_t& boxH, int32_t& trackX, int32_t& trackW, int32_t& thumbX, int32_t& thumbY, int32_t& thumbW, int32_t& thumbH) const;
+		void ApplyTrackPosition(const Layout& layout, int32_t mouseX);
+		Layout ComputeLayout(GuiRenderer* renderer) const;
+
+		void BeginEdit();
+		void EndEdit(bool commit);
+		void EndPress();
+
+		static int32_t MouseXFromEvent(InputEvent event, InputData* data);
 
 	private:
 		float* _value;
@@ -36,16 +62,29 @@ namespace HexEngine
 		float _max;
 		float _scale;
 		float _lastValue;
-		bool _dragging = false;
-		int32_t _startDrag = -1;
-		DragMode _dragMode = DragMode::None;
-		OnDrag _onDrag = nullptr;
 		int32_t _decimalPlaces;
-		// Canvas-cache invalidation state: the widget's visuals depend only
-		// on (hover, dragging, focus) + the value text, so a redraw is only
-		// queued when one of those changes (size changes are handled by
-		// Canvas::Resize itself).
+		OnDrag _onDrag = nullptr;
+
+		// Interaction state.
+		Press _press = Press::None;
+		bool _scrubbing = false;
+		int32_t _pressX = 0;
+		int32_t _lastMouseX = 0;
+
+		bool _editing = false;
+		bool _replaceOnType = false;	// edit text is "selected": the next key replaces it
+		std::wstring _editText;
+
+		bool _fieldHovered = false;
+		bool _trackHovered = false;
+		bool _ownsCursor = false;		// we set the cursor last frame and must reset it on leave
+
+		// Widest formatted value (min / max) in pixels, measured once.
+		mutable int32_t _valueTextWidth = -1;
+
+		// Canvas-cache invalidation: redraw only when something drawn changes.
 		uint32_t _lastRenderStateKey = 0xFFFFFFFFu;
+		float _lastRenderedValue = 0.0f;
 		std::wstring _lastRenderedText;
 	};
 }
