@@ -51,7 +51,7 @@ namespace HexEditor
 			_entityName->SetOnInputFn(std::bind(&Inspector::OnChangeEntityName, this, std::placeholders::_2));
 
 			_deleteBtn = new HexEngine::Button(entityTab, HexEngine::Point(size.x - 75, 50), HexEngine::Point(70, 25), L"Delete", std::bind(&Inspector::OnDeleteEntity, this, std::placeholders::_1));
-			_deleteBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(237, 28, 36, 255)));
+			_deleteBtn->SetHighlightOverride(HexEngine::Palette::DangerDeep);
 
 			_visBtnTextures[0] = HexEngine::ITexture2D::Create("EngineData.Textures/UI/ui_invisible.png");
 			_visBtnTextures[1] = HexEngine::ITexture2D::Create("EngineData.Textures/UI/ui_visible.png");
@@ -393,7 +393,7 @@ namespace HexEditor
 				if (hasPrefabOverrides)
 				{
 					_applyPrefabBtn->EnableRecursive();
-					_applyPrefabBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(30, 180, 90, 255)));
+					_applyPrefabBtn->SetHighlightOverride(HexEngine::Palette::SuccessStrong);
 				}
 				else
 				{
@@ -414,7 +414,7 @@ namespace HexEditor
 			if (showPrefabButtons && g_pUIManager->IsPrefabInstanceOutOfDate(entity))
 			{
 				_updatePrefabBtn->EnableRecursive();
-				_updatePrefabBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(200, 140, 40, 255)));
+				_updatePrefabBtn->SetHighlightOverride(HexEngine::Palette::WarningDeep);
 			}
 			else
 			{
@@ -541,7 +541,7 @@ namespace HexEditor
 						HexEngine::Point(20, 16),
 						L"X",
 						[this, component](HexEngine::Button*) { return OnRemoveComponent(component); });
-					removeBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(237, 28, 36, 255)));
+					removeBtn->SetHighlightOverride(HexEngine::Palette::DangerDeep);
 				}
 
 				if (componentOverridden)
@@ -559,7 +559,7 @@ namespace HexEditor
 						{
 							return OnRevertVariantComponent(componentName);
 						});
-					revertBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(36, 122, 74, 255)));
+					revertBtn->SetHighlightOverride(HexEngine::Palette::SuccessDeep);
 				}
 
 				_componentWidgets.push_back(widget);
@@ -798,7 +798,7 @@ namespace HexEditor
 				HexEngine::Point(100, 24),
 				L"Apply",
 				std::bind(&Inspector::OnConfirmApplyPrefabInstance, this, std::placeholders::_1));
-			confirmApply->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(30, 180, 90, 255)));
+			confirmApply->SetHighlightOverride(HexEngine::Palette::SuccessStrong);
 
 			new HexEngine::Button(
 				_prefabApplyPreviewDialog,
@@ -919,7 +919,7 @@ namespace HexEditor
 					{
 						return OnRevertPrefabComponentOverrides(componentName);
 					});
-				revertComponentBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(36, 122, 74, 255)));
+				revertComponentBtn->SetHighlightOverride(HexEngine::Palette::SuccessDeep);
 				y += 24;
 			}
 
@@ -941,7 +941,7 @@ namespace HexEditor
 				{
 					return OnRevertPrefabPropertyOverride(componentName, propertyPath);
 				});
-			revertPropertyBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(36, 122, 74, 255)));
+			revertPropertyBtn->SetHighlightOverride(HexEngine::Palette::SuccessDeep);
 			y += 22;
 		}
 
@@ -1037,7 +1037,7 @@ namespace HexEditor
 					toWide(currentComponent),
 					[](HexEngine::Button*) { return true; });
 				componentHeader->EnableInput(false);
-				componentHeader->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(72, 88, 110, 255)));
+				componentHeader->SetHighlightOverride(HexEngine::Palette::Surface5);
 				y += 22;
 			}
 
@@ -1098,7 +1098,7 @@ namespace HexEditor
 				HexEngine::Point(100, 24),
 				L"Apply Selected",
 				std::bind(&Inspector::OnApplySelectedPrefabOverrides, this, std::placeholders::_1));
-			applySelected->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(30, 180, 90, 255)));
+			applySelected->SetHighlightOverride(HexEngine::Palette::SuccessStrong);
 
 			new HexEngine::Button(
 				_prefabOverridesDialog,
@@ -1428,7 +1428,7 @@ namespace HexEditor
 			widget->RemoveComponentChild(marker);
 			marker->EnableInput(false);
 			marker->SetContributesToParentAutoLayout(false);
-			marker->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(80, 140, 90, 255)));
+			marker->SetHighlightOverride(HexEngine::Palette::SuccessBorder);
 
 			auto* revertBtn = new HexEngine::Button(
 				widget,
@@ -1441,7 +1441,7 @@ namespace HexEditor
 				});
 			widget->RemoveComponentChild(revertBtn);
 			revertBtn->SetContributesToParentAutoLayout(false);
-			revertBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(36, 122, 74, 255)));
+			revertBtn->SetHighlightOverride(HexEngine::Palette::SuccessDeep);
 		}
 	}
 

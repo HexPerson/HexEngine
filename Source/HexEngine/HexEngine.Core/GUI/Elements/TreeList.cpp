@@ -853,8 +853,8 @@ namespace HexEngine
 			const int32_t indent = position.x - absolutePos.x;
 			Point highlightPos(position.x, position.y);
 			Point highlightSize(_size.x - indent - 10, item->GetHeight());
-			renderer->FillQuad(highlightPos.x, highlightPos.y, highlightSize.x, highlightSize.y, math::Color(0.2f, 0.4f, 1.0f, 0.2f));
-			renderer->Frame(highlightPos.x, highlightPos.y, highlightSize.x, highlightSize.y, 1, math::Color(0.2f, 0.6f, 1.0f, 0.9f));
+			renderer->FillQuad(highlightPos.x, highlightPos.y, highlightSize.x, highlightSize.y, Palette::AccentSoft);
+			renderer->Frame(highlightPos.x, highlightPos.y, highlightSize.x, highlightSize.y, 1, Palette::AccentFrame);
 		}
 		else if (_hoveredItem == item)
 		{
@@ -868,7 +868,7 @@ namespace HexEngine
 
 		/*if (item->_child)
 		{
-			renderer->PushFillTexturedQuad(item->_arrowIcon, _position.x + _size.x - TreeListLineHeight, absolutePos.y, TreeListLineHeight, TreeListLineHeight, math::Color(HEX_RGBA_TO_FLOAT4(100, 100, 100, 255)), item->_isOpen ? 0.0f : 90.0f);
+			renderer->PushFillTexturedQuad(item->_arrowIcon, _position.x + _size.x - TreeListLineHeight, absolutePos.y, TreeListLineHeight, TreeListLineHeight, Palette::TextMuted, item->_isOpen ? 0.0f : 90.0f);
 
 			if (item->_isOpen)
 			{

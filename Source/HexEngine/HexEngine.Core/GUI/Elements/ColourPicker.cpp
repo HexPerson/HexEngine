@@ -351,9 +351,9 @@ namespace HexEngine
 			const int32_t labelX = GetAbsolutePosition().x + 236;
 			const int32_t firstLabelY = GetAbsolutePosition().y + 49;
 			const math::Color rgbLabelColor[3] = {
-				math::Color(HEX_RGBA_TO_FLOAT4(255,64,64,255)),
-				math::Color(HEX_RGBA_TO_FLOAT4(80,226,75,255)),
-				math::Color(HEX_RGBA_TO_FLOAT4(4,155,213,255))
+				Palette::AxisX,
+				Palette::AxisY,
+				Palette::AxisZ
 			};
 
 			if (_editMode == EditMode::RGB)

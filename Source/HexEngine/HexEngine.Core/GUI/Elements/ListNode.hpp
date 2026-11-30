@@ -3,6 +3,7 @@
 
 #include "../../Required.hpp"
 #include "Point.hpp"
+#include "Palette.hpp"
 #include "ContextMenu.hpp"
 
 namespace HexEngine
@@ -67,7 +68,7 @@ namespace HexEngine
 		std::vector<ListNode*> _items;
 		void* _objectPtr = nullptr;
 		std::wstring _badge;
-		math::Color _badgeColour = math::Color(1.0f, 0.75f, 0.2f, 1.0f);
+		math::Color _badgeColour = Palette::Warning;
 
 	public:
 		OnClickNode _onClick;

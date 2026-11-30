@@ -45,7 +45,7 @@ namespace HexEditor
 		_newFolderImg = HexEngine::ITexture2D::Create("EngineData.Textures/UI/folder_new.png");
 
 		/*_entitySearch = new HexEngine::LineEdit(this, HexEngine::Point(0, 0), HexEngine::Point(size.x - (IconSize + 10), IconSize - 5), L"");
-		_entitySearch->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), math::Color(HEX_RGBA_TO_FLOAT4(140, 140, 140, 255)));
+		_entitySearch->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), HexEngine::Palette::TextMuted);
 		_entitySearch->SetDoesCallbackWaitForReturn(false);*/
 		//_entitySearch->SetOnInputFn()
 	}

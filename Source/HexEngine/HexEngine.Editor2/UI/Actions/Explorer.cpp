@@ -51,13 +51,13 @@ namespace HexEditor
 			switch (level)
 			{
 			case HexEngine::LogLevel::Debug:
-				return math::Color(HEX_RGBA_TO_FLOAT4(150, 150, 155, 255));
+				return HexEngine::Palette::TextMuted;
 			case HexEngine::LogLevel::Info:
 				return renderer->_style.text_regular;
 			case HexEngine::LogLevel::Warn:
-				return math::Color(HEX_RGBA_TO_FLOAT4(245, 190, 82, 255));
+				return HexEngine::Palette::Warning;
 			case HexEngine::LogLevel::Crit:
-				return math::Color(HEX_RGBA_TO_FLOAT4(232, 92, 92, 255));
+				return HexEngine::Palette::Danger;
 			}
 
 			return renderer->_style.text_regular;

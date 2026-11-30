@@ -89,10 +89,10 @@ namespace HexEngine
 		auto pos = GetAbsolutePosition();
 
 		const math::Color background = _overrideActive
-			? math::Color(HEX_RGBA_TO_FLOAT4(40, 68, 46, 255))
+			? Palette::SuccessSurface
 			: renderer->_style.inspector_widget_back;
 		const math::Color border = _overrideActive
-			? math::Color(HEX_RGBA_TO_FLOAT4(90, 160, 110, 255))
+			? Palette::SuccessBorder
 			: renderer->_style.win_border;
 
 		renderer->FillQuad(pos.x, pos.y, _size.x, _totalHeight + 30, background);
@@ -107,7 +107,7 @@ namespace HexEngine
 				(uint8_t)Style::FontSize::Tiny,
 				pos.x + _size.x - 8,
 				pos.y + 2,
-				math::Color(HEX_RGBA_TO_FLOAT4(170, 255, 180, 255)),
+				Palette::SuccessText,
 				FontAlign::Right,
 				L"OVERRIDE", 
 				TextEffectSettings::Shadow());

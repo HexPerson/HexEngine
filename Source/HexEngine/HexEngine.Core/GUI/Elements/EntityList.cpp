@@ -1085,7 +1085,7 @@ namespace HexEngine
 		auto* node = new ListNode(this, entName, { _icons[IconId::Entity].get() }, entity);
 		if (_badgeProvider)
 		{
-			math::Color badgeColour(1.0f, 0.75f, 0.2f, 1.0f);
+			math::Color badgeColour = Palette::Warning;
 			const std::wstring badge = _badgeProvider(entity, badgeColour);
 			if (!badge.empty())
 				node->SetBadge(badge, badgeColour);

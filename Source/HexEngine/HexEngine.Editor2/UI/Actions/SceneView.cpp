@@ -546,7 +546,7 @@ namespace HexEditor
 			(uint8_t)HexEngine::Style::FontSize::Small,
 			absPos.x + _size.x - 10,
 			absPos.y + (kUtilityBarHeight / 2),
-			gameRunning ? math::Color(0.4f, 1.0f, 0.4f, 1.0f) : renderer->_style.text_regular,
+			gameRunning ? HexEngine::Palette::Success : renderer->_style.text_regular,
 			HexEngine::FontAlign::Right | HexEngine::FontAlign::CentreUD,
 			stateLabel);
 

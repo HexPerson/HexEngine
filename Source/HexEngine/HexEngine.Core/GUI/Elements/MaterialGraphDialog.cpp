@@ -134,8 +134,8 @@ namespace HexEngine
 				(void)h;
 
 				const auto abs = GetAbsolutePosition();
-				renderer->FillQuad(abs.x, abs.y, _size.x, _size.y, math::Color(HEX_RGBA_TO_FLOAT4(20, 20, 26, 255)));
-				renderer->Frame(abs.x, abs.y, _size.x, _size.y, 1, math::Color(HEX_RGBA_TO_FLOAT4(40, 40, 48, 255)));
+				renderer->FillQuad(abs.x, abs.y, _size.x, _size.y, Palette::Surface0);
+				renderer->Frame(abs.x, abs.y, _size.x, _size.y, 1, Palette::Line);
 
 				if (_graph == nullptr)
 					return;
@@ -149,9 +149,9 @@ namespace HexEngine
 						continue;
 
 					const int32_t midX = (fromCenter.x + toCenter.x) / 2;
-					DrawConnectionSegment(renderer, fromCenter.x, fromCenter.y, midX, fromCenter.y, 2, math::Color(HEX_RGBA_TO_FLOAT4(80, 140, 220, 255)));
-					DrawConnectionSegment(renderer, midX, fromCenter.y, midX, toCenter.y, 2, math::Color(HEX_RGBA_TO_FLOAT4(80, 140, 220, 255)));
-					DrawConnectionSegment(renderer, midX, toCenter.y, toCenter.x, toCenter.y, 2, math::Color(HEX_RGBA_TO_FLOAT4(80, 140, 220, 255)));
+					DrawConnectionSegment(renderer, fromCenter.x, fromCenter.y, midX, fromCenter.y, 2, Palette::Accent);
+					DrawConnectionSegment(renderer, midX, fromCenter.y, midX, toCenter.y, 2, Palette::Accent);
+					DrawConnectionSegment(renderer, midX, toCenter.y, toCenter.x, toCenter.y, 2, Palette::Accent);
 				}
 
 				if (_pendingConnection.nodeId.length() > 0)
@@ -163,9 +163,9 @@ namespace HexEngine
 					if (fromCenter.x >= 0)
 					{
 						const int32_t midX = (fromCenter.x + mx) / 2;
-						DrawConnectionSegment(renderer, fromCenter.x, fromCenter.y, midX, fromCenter.y, 1, math::Color(HEX_RGBA_TO_FLOAT4(140, 170, 255, 255)));
-						DrawConnectionSegment(renderer, midX, fromCenter.y, midX, my, 1, math::Color(HEX_RGBA_TO_FLOAT4(140, 170, 255, 255)));
-						DrawConnectionSegment(renderer, midX, my, mx, my, 1, math::Color(HEX_RGBA_TO_FLOAT4(140, 170, 255, 255)));
+						DrawConnectionSegment(renderer, fromCenter.x, fromCenter.y, midX, fromCenter.y, 1, Palette::AccentBright);
+						DrawConnectionSegment(renderer, midX, fromCenter.y, midX, my, 1, Palette::AccentBright);
+						DrawConnectionSegment(renderer, midX, my, mx, my, 1, Palette::AccentBright);
 					}
 				}
 
@@ -173,9 +173,9 @@ namespace HexEngine
 				{
 					const auto r = GetNodeRect(node);
 					const bool isSelected = node.id == _selectedNodeId;
-					renderer->FillQuad(r.left, r.top, r.right - r.left, r.bottom - r.top, isSelected ? math::Color(HEX_RGBA_TO_FLOAT4(52, 58, 74, 255)) : math::Color(HEX_RGBA_TO_FLOAT4(34, 36, 44, 255)));
-					renderer->Frame(r.left, r.top, r.right - r.left, r.bottom - r.top, 1, isSelected ? math::Color(HEX_RGBA_TO_FLOAT4(120, 150, 220, 255)) : math::Color(HEX_RGBA_TO_FLOAT4(60, 65, 80, 255)));
-					renderer->FillQuad(r.left, r.top, r.right - r.left, 20, math::Color(HEX_RGBA_TO_FLOAT4(45, 50, 64, 255)));
+					renderer->FillQuad(r.left, r.top, r.right - r.left, r.bottom - r.top, isSelected ? Palette::Surface4 : Palette::Surface3);
+					renderer->Frame(r.left, r.top, r.right - r.left, r.bottom - r.top, 1, isSelected ? Palette::AccentBright : Palette::Line);
+					renderer->FillQuad(r.left, r.top, r.right - r.left, 20, Palette::Selection);
 
 					const std::wstring nodeName = node.displayName.empty() ? s2ws(node.id) : s2ws(node.displayName);
 					renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, r.left + 6, r.top + 10, renderer->_style.text_regular, FontAlign::CentreUD, nodeName);
@@ -386,7 +386,7 @@ namespace HexEngine
 				{
 					const auto& pin = node.inputPins[(size_t)i];
 					const auto p = GetPinRect(node, pin, MaterialGraphPinDirection::Input, i);
-					renderer->FillQuad(p.left, p.top, p.right - p.left, p.bottom - p.top, math::Color(HEX_RGBA_TO_FLOAT4(180, 180, 200, 255)));
+					renderer->FillQuad(p.left, p.top, p.right - p.left, p.bottom - p.top, Palette::TextMuted);
 					renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, p.right + 4, p.top + 4, renderer->_style.text_regular, FontAlign::CentreUD, s2ws(pin.name));
 				}
 
@@ -394,7 +394,7 @@ namespace HexEngine
 				{
 					const auto& pin = node.outputPins[(size_t)i];
 					const auto p = GetPinRect(node, pin, MaterialGraphPinDirection::Output, i);
-					renderer->FillQuad(p.left, p.top, p.right - p.left, p.bottom - p.top, math::Color(HEX_RGBA_TO_FLOAT4(110, 180, 240, 255)));
+					renderer->FillQuad(p.left, p.top, p.right - p.left, p.bottom - p.top, Palette::Accent);
 
 					int32_t tw = 0;
 					int32_t th = 0;

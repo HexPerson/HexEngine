@@ -142,7 +142,7 @@ namespace HexEditor
 			{
 				if (entity != nullptr && entity->IsPrefabInstanceRoot() && _prefabController.IsPrefabInstanceOutOfDate(entity))
 				{
-					colour = math::Color(1.0f, 0.72f, 0.2f, 1.0f);
+					colour = HexEngine::Palette::Warning;
 					return L"(prefab changed)";
 				}
 				return std::wstring();
@@ -1801,7 +1801,7 @@ namespace HexEditor
 			L"");
 		_entitySearch->SetUneditableText(L"Search ");
 		_entitySearch->SetDoesCallbackWaitForReturn(false);
-		_entitySearch->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), math::Color(HEX_RGBA_TO_FLOAT4(140, 140, 140, 255)));
+		_entitySearch->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), HexEngine::Palette::TextMuted);
 
 		_entityList = new EntityList(
 			_leftDock,
@@ -1886,7 +1886,7 @@ namespace HexEditor
 		uint32_t width, height;
 		HexEngine::g_pEnv->GetScreenSize(width, height);
 
-		GetRenderer()->FillQuad(0, 0, width, height, math::Color(HEX_RGBA_TO_FLOAT4(44, 44, 45, 255)));
+		GetRenderer()->FillQuad(0, 0, width, height, HexEngine::Palette::Surface2);
 
 		UIManager::Render();
 	}

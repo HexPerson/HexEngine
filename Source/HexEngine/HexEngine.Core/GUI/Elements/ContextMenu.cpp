@@ -102,7 +102,7 @@ namespace HexEngine
 
 		// frame and background
 		renderer->FillQuad(x, y, root->largestWidth, height, renderer->_style.context_back);
-		renderer->Frame(x, y, root->largestWidth, height, 1, math::Color(0, 0, 0, 1));
+		renderer->Frame(x, y, root->largestWidth, height, 1, Palette::Void);
 
 		for (auto& item : root->items)
 		{
@@ -112,14 +112,14 @@ namespace HexEngine
 				_hovering = item;
 				renderer->FillQuad(x, y, root->largestWidth - 1, (int32_t)Style::FontSize::Tiny + 4, renderer->_style.context_highlight);
 
-				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, x + 2, y + ((int32_t)Style::FontSize::Tiny + 4) / 2, math::Color(0, 0, 0, 1), FontAlign::CentreUD, item->name);
+				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, x + 2, y + ((int32_t)Style::FontSize::Tiny + 4) / 2, Palette::TextOnAccent, FontAlign::CentreUD, item->name);
 			}
 			else
-				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, x + 2, y + ((int32_t)Style::FontSize::Tiny + 4) / 2, math::Color(1, 1, 1, 1), FontAlign::CentreUD, item->name);
+				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, x + 2, y + ((int32_t)Style::FontSize::Tiny + 4) / 2, renderer->_style.text_regular, FontAlign::CentreUD, item->name);
 
 			if (item->submenu != nullptr)
 			{
-				renderer->FillTexturedQuad(_triangle.get(), x + root->largestWidth - (uint8_t)Style::FontSize::Tiny, y, (uint8_t)Style::FontSize::Tiny, (uint8_t)Style::FontSize::Tiny, math::Color(1, 1, 1, 1)/*, -90.0f*/);
+				renderer->FillTexturedQuad(_triangle.get(), x + root->largestWidth - (uint8_t)Style::FontSize::Tiny, y, (uint8_t)Style::FontSize::Tiny, (uint8_t)Style::FontSize::Tiny, Palette::TextMuted/*, -90.0f*/);
 
 				if (item->submenu->open)
 				{

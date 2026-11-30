@@ -72,9 +72,9 @@ namespace HexEngine
 		auto pos = GetAbsolutePosition();
 
 		const math::Color axisCols[3] = {
-			math::Color(HEX_RGBA_TO_FLOAT4(255,64,64,255)),
-			math::Color(HEX_RGBA_TO_FLOAT4(80,226,75,255)),
-			math::Color(HEX_RGBA_TO_FLOAT4(4,155,213,255))
+			Palette::AxisX,
+			Palette::AxisY,
+			Palette::AxisZ
 		};
 
 		if(_label.length() > 0)
@@ -92,7 +92,7 @@ namespace HexEngine
 			auto editPos = _lineEdits[i]->GetAbsolutePosition();
 
 			renderer->FillQuad(editPos.x - 13, editPos.y, 12, _size.y, axisCols[i]);
-			renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, editPos.x - 13 + 6, editPos.y + _size.y / 2, math::Color(0, 0, 0, 1), FontAlign::CentreLR | FontAlign::CentreUD, _axisLabels[i]);
+			renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, editPos.x - 13 + 6, editPos.y + _size.y / 2, Palette::TextOnAccent, FontAlign::CentreLR | FontAlign::CentreUD, _axisLabels[i]);
 		}
 
 		_lastVectorVal = *_vector;

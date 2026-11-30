@@ -81,7 +81,7 @@ namespace HexEngine
 					(uint8_t)Style::FontSize::Tiny,
 					textX,
 					0 + _size.y / 2,
-					math::Color(HEX_RGBA_TO_FLOAT4(118, 118, 120, 255)),
+					Palette::TextMuted,
 					FontAlign::CentreUD,
 					_uneditableText);
 			}

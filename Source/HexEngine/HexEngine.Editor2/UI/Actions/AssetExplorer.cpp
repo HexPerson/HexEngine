@@ -2077,7 +2077,7 @@ namespace HexEditor
 					if (isMouseHover || asset.selected)
 					{
 						hovering = true;
-						renderer->FillQuad(x - 3, y - 3, IconSize + 6, IconSize + 20, math::Color(HEX_RGBA_TO_FLOAT4(23, 23, 23, 255)));
+						renderer->FillQuad(x - 3, y - 3, IconSize + 6, IconSize + 20, HexEngine::Palette::Selection);
 
 						if (isMouseHover)
 						{
@@ -2181,7 +2181,7 @@ namespace HexEditor
 				int32_t height = 0;
 				renderer->_style.font->MeasureText((int32_t)HexEngine::Style::FontSize::Titchy, fullNameToDraw, width, height);
 
-				renderer->FillQuad(hoverX - ((width / 2) + 3), hoverY - 1, width + 6, height + 4, math::Color(0.1f, 0.1f, 0.1f, 1.0f));
+				renderer->FillQuad(hoverX - ((width / 2) + 3), hoverY - 1, width + 6, height + 4, HexEngine::Palette::Surface4);
 				renderer->PrintText(renderer->_style.font.get(), (uint8_t)HexEngine::Style::FontSize::Titchy, hoverX, hoverY, renderer->_style.text_highlight, HexEngine::FontAlign::CentreLR, fullNameToDraw);
 			}
 
@@ -2191,8 +2191,8 @@ namespace HexEditor
 				const int32_t width = std::max(0L, marquee.right - marquee.left);
 				const int32_t height = std::max(0L, marquee.bottom - marquee.top);
 
-				renderer->FillQuad(marquee.left, marquee.top, width, height, math::Color(0.2f, 0.4f, 1.0f, 0.2f));
-				renderer->Frame(marquee.left, marquee.top, width, height, 1, math::Color(0.2f, 0.6f, 1.0f, 0.9f));
+				renderer->FillQuad(marquee.left, marquee.top, width, height, HexEngine::Palette::AccentSoft);
+				renderer->Frame(marquee.left, marquee.top, width, height, 1, HexEngine::Palette::AccentFrame);
 			}
 
 			if (_hoveredAsset == nullptr)
