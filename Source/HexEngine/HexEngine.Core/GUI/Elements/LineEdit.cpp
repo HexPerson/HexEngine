@@ -204,8 +204,12 @@ namespace HexEngine
 			{
 				// TODO add auto pick next input
 			}
-			else
+			else if (data->Char.ch >= 32)
+			{
+				// Control characters (Esc arrives as 0x1B, Ctrl+letter as
+				// 0x01-0x1A) would otherwise land in the text invisibly.
 				_value.push_back(data->Char.ch);
+			}
 
 			if (_onInputFn && _doesCallbackWaitForReturn == false)
 			{
