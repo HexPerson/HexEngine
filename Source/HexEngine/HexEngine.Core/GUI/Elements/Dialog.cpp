@@ -70,7 +70,8 @@ namespace HexEngine
 		
 		renderer->FillTexturedQuad(renderer->_style.img_win_close.get(), _position.x + _size.x - (closeButtonSize + 8), _position.y + (renderer->_style.win_title_height / 2) - (closeButtonSize / 2) - 1, closeButtonSize, closeButtonSize, _hoveringCloseButton ? Palette::Danger : Palette::TextPrimary);
 
-		renderer->FillTexturedQuad(_logo.get(), _position.x + 3, _position.y + 1, renderer->_style.win_title_height-2, renderer->_style.win_title_height-2, renderer->_style.text_highlight);
+		// Untinted: the emblem carries its own brand colours.
+		renderer->FillTexturedQuad(_logo.get(), _position.x + 3, _position.y + 1, renderer->_style.win_title_height-2, renderer->_style.win_title_height-2, math::Color(1, 1, 1, 1));
 
 		
 	}

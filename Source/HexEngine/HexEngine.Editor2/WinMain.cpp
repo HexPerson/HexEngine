@@ -81,20 +81,8 @@ int WinMain(
 	// Allow the editor to accept drag&drop files
 	DragAcceptFiles(mainWindow->GetHandle(), TRUE);
 
-	fs::path iconDir = fs::current_path() / fs::path(L"Data/Textures/UI/hex_icon.ico");
-
-	if (fs::exists(iconDir))
-	{
-		HICON icon = (HICON)LoadImageW(NULL, iconDir.wstring().c_str(), IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
-
-		if (icon == 0)
-		{
-			int err = GetLastError();
-			LOG_CRIT("Failed to load editor icon: %d", err);
-		}
-
-		mainWindow->SetIcon(icon);
-	}
+	// The window icon comes from the EXE's own icon resource (see WindowCreate),
+	// so it always matches Explorer and needs no Data/ file.
 
 	HexEditor::g_pEditor = new HexEditor::EditorExtension;
 
