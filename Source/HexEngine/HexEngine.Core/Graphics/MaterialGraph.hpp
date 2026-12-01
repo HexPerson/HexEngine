@@ -166,6 +166,26 @@ namespace HexEngine
 		std::vector<MaterialGraphParameterOverride> overrides;
 	};
 
+	// CPU form of a graph's Emissive output for ray-traced GI bakes (RtScene),
+	// which cannot run the compiled pixel shader:
+	//   emission = T * (texDay + texNight * night) + (constDay + constNight * night)
+	// T is the ONE texture the chain samples (texturePath, with graph parameter
+	// and instance overrides applied); night is the WeatherScalar "night" key
+	// (saturate(1 - g_globalLight.x * 2) on the GPU), kept symbolic so a bake
+	// can gate it at trace time. Products of night terms fold night^2 -> night
+	// (exact at day and at night). `approximate` = something did not fold
+	// exactly (a second texture, UV/geometry nodes, other weather keys).
+	struct MaterialGraphEmissionForm
+	{
+		math::Vector4 texDay = math::Vector4::Zero;
+		math::Vector4 texNight = math::Vector4::Zero;
+		math::Vector4 constDay = math::Vector4::Zero;
+		math::Vector4 constNight = math::Vector4::Zero;
+		fs::path texturePath;
+		bool bound = false;       // the Emissive output is wired
+		bool approximate = false;
+	};
+
 	class HEX_API MaterialGraph
 	{
 	public:
@@ -192,6 +212,10 @@ namespace HexEngine
 		// dependent nodes fold to identity. Returns `fallback` when the
 		// semantic is unbound.
 		math::Vector4 EvaluateConstantColor(MaterialGraphOutputSemantic semantic, const math::Vector4& fallback) const;
+
+		// Symbolic fold of the Emissive output (see MaterialGraphEmissionForm).
+		// `overrides` = a material instance's parameter overrides (or nullptr).
+		MaterialGraphEmissionForm EvaluateEmissionForm(const std::vector<MaterialGraphParameterOverride>* overrides = nullptr) const;
 
 		// Build a PbrOutput node with the seven shading-input pins + default
 		// PbrOutputProperties. Used by CreateDefaultPbrGraph and the graph

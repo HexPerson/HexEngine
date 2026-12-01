@@ -2,7 +2,10 @@
 
 #include "../Required.hpp"
 #include "../Entity/EntityId.hpp"
+#include <memory>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace HexEngine
@@ -10,6 +13,7 @@ namespace HexEngine
 	class Scene;
 	class Mesh;
 	class Material;
+	class ITexture2D;
 
 	/**
 	 * @brief Compute-shader ray tracing scene (two-level BVH) for GI.
@@ -73,6 +77,9 @@ namespace HexEngine
 			float lastTlasBuildMs = 0.0f;
 			float lastBlasBuildMs = 0.0f;
 			uint64_t gpuBytes = 0;
+			uint32_t emissiveBlas = 0;        // valid BLAS with any emissive triangle
+			uint32_t emissiveTriangles = 0;
+			uint32_t nightGatedTriangles = 0; // emission scaled by the night factor at trace time
 		};
 
 		~RtScene();
@@ -128,6 +135,9 @@ namespace HexEngine
 		{
 			uint32_t geometryRevision = 0;
 			const void* albedoIdentity = nullptr;
+			uint64_t emissiveSignature = 0; // EmissiveSignature(material) the bake used
+			uint32_t emissiveTris = 0;
+			uint32_t nightTris = 0;
 			uint32_t nodeOffset = 0;
 			uint32_t nodeCount = 0;
 			uint32_t triOffset = 0;
@@ -163,6 +173,25 @@ namespace HexEngine
 		// (RTAO) must not treat the BVH copy as an occluder.
 		static constexpr uint32_t kInstanceWindSway = 1u;
 
+		// Emission of a material in the bake's terms (see ResolveEmissive):
+		//   e(night, T) = T * (texDay + texNight * night) + conDay + conNight * night
+		// T = the emission texture sampled at the triangle (1 without one).
+		struct EmissiveSource
+		{
+			const TexturePixels* tex = nullptr;
+			math::Vector3 texDay = math::Vector3(0.0f, 0.0f, 0.0f);
+			math::Vector3 texNight = math::Vector3(0.0f, 0.0f, 0.0f);
+			math::Vector3 conDay = math::Vector3(0.0f, 0.0f, 0.0f);
+			math::Vector3 conNight = math::Vector3(0.0f, 0.0f, 0.0f);
+			bool night = false; // any night term
+		};
+		bool ResolveEmissive(const Material* material, EmissiveSource& out);
+		// Changes whenever anything the emissive bake reads changes (colour,
+		// GI flag, bound textures, a graph recompile's new shader), so edits
+		// rebake the BLAS instead of keeping stale emission until reload.
+		static uint64_t EmissiveSignature(const Material* material);
+		uint64_t EmissiveSettingsHash() const;
+
 		bool BuildBlas(const BlasKey& key, BlasEntry& entry);
 		// ownerKey (entity index + 1) lands in GpuInstance::pad: a local light
 		// skips its own fixture's instance in shadow rays (DDGITrace).
@@ -170,6 +199,7 @@ namespace HexEngine
 		bool Refit(Scene* scene);
 		void UploadTlas();
 		const TexturePixels* GetTexturePixels(const Material* material, bool emission);
+		const TexturePixels* GetTexturePixels(const std::shared_ptr<ITexture2D>& texture);
 		bool EnsureBuffer(ID3D11Buffer*& buffer, ID3D11ShaderResourceView*& srv, uint32_t& capacity,
 			uint32_t requiredElements, uint32_t stride, bool dynamic, const void* initialData, uint32_t initialCount);
 		void UploadBlasData();
@@ -205,5 +235,8 @@ namespace HexEngine
 		bool _tlasDirty = true;
 		uint64_t _revision = 0;
 		Stats _stats;
+		uint64_t _emissiveSettingsHash = 0;          // r_rtEmissive* the BLAS bakes used
+		std::unordered_set<std::string> _emissiveLogged; // materials whose emission source was logged once
+		std::unordered_map<std::string, std::shared_ptr<ITexture2D>> _graphEmissionTextures; // graph emission textures by path (kept alive for _textures' identity keys)
 	};
 }

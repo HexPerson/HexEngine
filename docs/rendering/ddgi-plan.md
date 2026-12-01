@@ -350,3 +350,25 @@ Response: a probe-level change detector (mean luminance over the tile, near nois
 - The ambient haze scales with extinction. Sun shafts use the constant `MIE_COEFF`, independent of fog density, so they keep their strength; lamp glow keeps its `r_volumetricLocalHaze` floor.
 - `DDGI::BindForCS` / `UnbindCS` bind t56-64 + b8 around the dispatch. Cost +0.18 ms (Froxel.Scatter 0.21 → 0.39 ms).
 - Trap: the shader compiler treats comment lines inside a `ComputeShaderIncludes` block as include names.
+
+### Emissive materials (2026-12-01)
+- Report: emissive materials no longer light the world as they did with the voxel GI.
+- Diagnosis, in order of impact:
+  1. **Graph materials never emitted into DDGI.** The city's emitters (`M_SimpligonUniverse_05_*`, night-lit atlas buildings) are material graphs. RtScene read only `_properties.emissiveColour` (strength 0 on graphs) and the Emission texture slot, and required `Emissive Affects GI`, which graphs save as OFF by default. The voxel GI did not read graph emission either; it lit the world from them only through its lit-screen feedback.
+  2. **Centroid sampling.** One texel at the triangle's UV centroid: a lit window on a big atlas triangle read as 0 or as full, so most emitters were lost and a few blew up. The voxel GI took the max of 7 samples plus voxel inflation.
+  3. **No night gating.** Graph emission multiplied by WeatherScalar `night` has no constant value, so a constant bake would glow by day or never.
+  4. **Parity.** The raster's REPLACE model shows `m * lerp(albedo, emission, m)` unlit (`m = saturate(luma(emission))`), not raw emission.
+- Fix:
+  - `MaterialGraph::EvaluateEmissionForm` folds the Emissive output symbolically, as `T * (texDay + texNight * night) + constDay + constNight * night`, honouring parameters and instance overrides.
+  - RtScene bakes the per-triangle MEAN over `k^2` sub-triangle samples, where `k` comes from the texel footprint, for the day and night endpoints separately, applies the REPLACE term and clamps luminance.
+  - Night-gated triangles pack both endpoint ratios into the free flag bits of `emisBFlags`. `RtGetSurface` lerps between them by the compiler's own night factor (`saturate(1 - g_globalLight.x * 2)`), so DDGI, SSR traced hits and `r_rtDebug 5` all gate.
+  - BLASes rebake when a material's emissive signature changes (colour, flag, textures, recompiled graph shader). Changing any `r_rtEmissive*` cvar rebuilds the RT scene.
+- Cvars:
+  - `r_rtEmissiveFlag` (1: honour the GI flag on standard materials only)
+  - `r_rtEmissiveSamples` (8)
+  - `r_rtEmissivePeak` (0 = mean, 1 = the voxel-like max)
+  - `r_rtEmissiveReplace` (1)
+  - `r_rtEmissiveMaxLuma` (16)
+  - `r_ddgiEmissive` (the gain at the ray hit; 1)
+- The log prints one `RtScene emissive:` line per emitting material. With `r_gpuTimings 1` the RtScene stats line adds `emissiveBlas`, `emissiveTris` and `nightGatedTris`.
+- Not done: emitter importance sampling and virtual area lights for small, very bright emitters. Revisit if probes flicker near signs.

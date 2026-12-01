@@ -977,9 +977,10 @@ namespace HexEngine
 		if (r_gpuTimings._val.b && (_frame % 120u) == 0u)
 		{
 			const auto& st = _rt.GetStats();
-			LOG_INFO("RtScene: blas=%u tris=%u nodes=%u instances=%u pending=%u tlasRebuilds=%u tlasCpuMs=%.2f blasCpuMs=%.2f gpuMB=%.1f lights=%u",
+			LOG_INFO("RtScene: blas=%u tris=%u nodes=%u instances=%u pending=%u tlasRebuilds=%u tlasCpuMs=%.2f blasCpuMs=%.2f gpuMB=%.1f lights=%u emissiveBlas=%u emissiveTris=%u nightGatedTris=%u",
 				st.blasCount, st.blasTriangles, st.blasNodes, st.instances, st.pendingBlas, st.tlasRebuilds,
-				st.lastTlasBuildMs, st.lastBlasBuildMs, static_cast<double>(st.gpuBytes) / (1024.0 * 1024.0), _lightCount);
+				st.lastTlasBuildMs, st.lastBlasBuildMs, static_cast<double>(st.gpuBytes) / (1024.0 * 1024.0), _lightCount,
+				st.emissiveBlas, st.emissiveTriangles, st.nightGatedTriangles);
 		}
 		if (!traceable)
 			return;

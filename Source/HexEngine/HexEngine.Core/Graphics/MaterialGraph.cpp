@@ -171,6 +171,305 @@ namespace HexEngine
 		return fallback;
 	}
 
+	namespace
+	{
+		// value = a + b * night
+		struct NightLin
+		{
+			math::Vector4 a = math::Vector4::Zero;
+			math::Vector4 b = math::Vector4::Zero;
+		};
+
+		NightLin LinAdd(const NightLin& x, const NightLin& y) { return { x.a + y.a, x.b + y.b }; }
+		NightLin LinSub(const NightLin& x, const NightLin& y) { return { x.a - y.a, x.b - y.b }; }
+		// (xa + xb n)(ya + yb n) with n^2 folded to n: exact at n = 0 and n = 1.
+		NightLin LinMul(const NightLin& x, const NightLin& y) { return { x.a * y.a, x.a * y.b + x.b * y.a + x.b * y.b }; }
+
+		// value = T * tex + con (T = the sampled emission texture)
+		struct EmissionTerm
+		{
+			NightLin tex;
+			NightLin con;
+			fs::path texture;
+		};
+
+		struct EmissionFoldContext
+		{
+			const MaterialGraph& graph;
+			const std::vector<MaterialGraphParameterOverride>* overrides;
+			bool approximate = false;
+		};
+
+		EmissionTerm EmissionConstant(const math::Vector4& v)
+		{
+			EmissionTerm t;
+			t.con.a = v;
+			return t;
+		}
+
+		void MergeTexture(EmissionFoldContext& ctx, EmissionTerm& r, const EmissionTerm& x, const EmissionTerm& y)
+		{
+			r.texture = !x.texture.empty() ? x.texture : y.texture;
+			if (!x.texture.empty() && !y.texture.empty() && x.texture != y.texture)
+				ctx.approximate = true; // two different textures: the bake samples the first
+		}
+
+		EmissionTerm EmissionAdd(EmissionFoldContext& ctx, const EmissionTerm& x, const EmissionTerm& y)
+		{
+			EmissionTerm r;
+			r.tex = LinAdd(x.tex, y.tex);
+			r.con = LinAdd(x.con, y.con);
+			MergeTexture(ctx, r, x, y);
+			return r;
+		}
+
+		EmissionTerm EmissionMul(EmissionFoldContext& ctx, const EmissionTerm& x, const EmissionTerm& y)
+		{
+			// (T xt + xc)(T yt + yc) = T^2 xt yt + T (xt yc + xc yt) + xc yc,
+			// with T^2 folded to T (one sample stands in for both factors).
+			EmissionTerm r;
+			r.tex = LinAdd(LinAdd(LinMul(x.tex, y.tex), LinMul(x.tex, y.con)), LinMul(x.con, y.tex));
+			r.con = LinMul(x.con, y.con);
+			MergeTexture(ctx, r, x, y);
+			return r;
+		}
+
+		EmissionTerm EmissionSplatX(const EmissionTerm& x)
+		{
+			EmissionTerm r = x;
+			r.tex.a = math::Vector4(x.tex.a.x, x.tex.a.x, x.tex.a.x, x.tex.a.x);
+			r.tex.b = math::Vector4(x.tex.b.x, x.tex.b.x, x.tex.b.x, x.tex.b.x);
+			r.con.a = math::Vector4(x.con.a.x, x.con.a.x, x.con.a.x, x.con.a.x);
+			r.con.b = math::Vector4(x.con.b.x, x.con.b.x, x.con.b.x, x.con.b.x);
+			return r;
+		}
+
+		EmissionTerm FoldEmissionNode(EmissionFoldContext& ctx, const std::string& nodeId, int32_t depth);
+
+		bool FindEmissionInput(const EmissionFoldContext& ctx, const MaterialGraphNode& node, const char* pinId, std::string& fromNodeId)
+		{
+			for (const auto& connection : ctx.graph.connections)
+			{
+				if (connection.toNodeId == node.id && connection.toPinId == pinId)
+				{
+					fromNodeId = connection.fromNodeId;
+					return true;
+				}
+			}
+			return false;
+		}
+
+		EmissionTerm FoldEmissionInput(EmissionFoldContext& ctx, const MaterialGraphNode& node, const char* pinId, const math::Vector4& unconnected, int32_t depth)
+		{
+			std::string from;
+			if (FindEmissionInput(ctx, node, pinId, from))
+				return FoldEmissionNode(ctx, from, depth);
+			return EmissionConstant(unconnected);
+		}
+
+		// Parameter value as the compiler resolves it: node value, then the
+		// graph's parameter table, then the instance override.
+		void ResolveEmissionParameter(const EmissionFoldContext& ctx, const MaterialGraphNode& node,
+			MaterialGraphValueType& type, float& scalar, math::Vector4& vec, fs::path& texture)
+		{
+			type = node.nodeType == MaterialGraphNodeType::TextureParameter ? MaterialGraphValueType::Texture2D
+				: (node.nodeType == MaterialGraphNodeType::ScalarParameter ? MaterialGraphValueType::Scalar : MaterialGraphValueType::Vector4);
+			scalar = node.scalarValue;
+			vec = node.vectorValue;
+			texture = node.texturePath;
+			if (node.parameterName.empty())
+				return;
+			for (const auto& p : ctx.graph.parameters)
+			{
+				if (p.name == node.parameterName)
+				{
+					type = p.valueType;
+					scalar = p.scalarValue;
+					vec = p.vectorValue;
+					texture = p.texturePath;
+					break;
+				}
+			}
+			if (ctx.overrides != nullptr)
+			{
+				for (const auto& o : *ctx.overrides)
+				{
+					if (o.name == node.parameterName)
+					{
+						type = o.valueType;
+						scalar = o.scalarValue;
+						vec = o.vectorValue;
+						texture = o.texturePath;
+						break;
+					}
+				}
+			}
+		}
+
+		EmissionTerm FoldEmissionNode(EmissionFoldContext& ctx, const std::string& nodeId, int32_t depth)
+		{
+			const math::Vector4 identity(1.0f, 1.0f, 1.0f, 1.0f);
+			const auto* node = ctx.graph.FindNode(nodeId);
+			if (depth <= 0 || node == nullptr)
+			{
+				ctx.approximate = true;
+				return EmissionConstant(identity);
+			}
+
+			switch (node->nodeType)
+			{
+			case MaterialGraphNodeType::ScalarConstant:
+				return EmissionConstant(math::Vector4(node->scalarValue, node->scalarValue, node->scalarValue, node->scalarValue));
+			case MaterialGraphNodeType::VectorConstant:
+				return EmissionConstant(node->vectorValue);
+			case MaterialGraphNodeType::ScalarParameter:
+			case MaterialGraphNodeType::VectorParameter:
+			case MaterialGraphNodeType::TextureParameter:
+			{
+				MaterialGraphValueType type;
+				float scalar;
+				math::Vector4 vec;
+				fs::path texture;
+				ResolveEmissionParameter(ctx, *node, type, scalar, vec, texture);
+				if (type == MaterialGraphValueType::Texture2D)
+				{
+					// A bare texture object: only meaningful through a
+					// TextureSample, which reads the path itself.
+					EmissionTerm t = EmissionConstant(identity);
+					t.texture = texture;
+					return t;
+				}
+				if (type == MaterialGraphValueType::Scalar)
+					return EmissionConstant(math::Vector4(scalar, scalar, scalar, scalar));
+				return EmissionConstant(vec);
+			}
+			case MaterialGraphNodeType::WeatherScalar:
+			{
+				if (node->parameterName == "night" || node->parameterName == "nightFactor")
+				{
+					EmissionTerm t;
+					t.con.b = identity;
+					return t;
+				}
+				ctx.approximate = true;
+				return EmissionConstant(math::Vector4(node->scalarValue, node->scalarValue, node->scalarValue, node->scalarValue));
+			}
+			case MaterialGraphNodeType::WeatherVector:
+				ctx.approximate = true;
+				return EmissionConstant(node->vectorValue);
+			case MaterialGraphNodeType::TextureSample:
+			{
+				fs::path texture = node->texturePath;
+				std::string from;
+				if (FindEmissionInput(ctx, *node, "Tex", from))
+				{
+					const EmissionTerm src = FoldEmissionNode(ctx, from, depth - 1);
+					if (!src.texture.empty())
+						texture = src.texture;
+				}
+				std::string uvFrom;
+				if (FindEmissionInput(ctx, *node, "UV", uvFrom))
+					ctx.approximate = true; // custom UVs: the bake samples the mesh UVs
+				EmissionTerm t;
+				if (texture.empty())
+				{
+					ctx.approximate = true;
+					t.con.a = identity;
+					return t;
+				}
+				t.tex.a = identity;
+				t.texture = texture;
+				return t;
+			}
+			case MaterialGraphNodeType::Add:
+				return EmissionAdd(ctx,
+					FoldEmissionInput(ctx, *node, "A", math::Vector4::Zero, depth - 1),
+					FoldEmissionInput(ctx, *node, "B", math::Vector4::Zero, depth - 1));
+			case MaterialGraphNodeType::Multiply:
+				return EmissionMul(ctx,
+					FoldEmissionInput(ctx, *node, "A", identity, depth - 1),
+					FoldEmissionInput(ctx, *node, "B", identity, depth - 1));
+			case MaterialGraphNodeType::Lerp:
+			{
+				// a + (b - a) * alpha.x
+				const EmissionTerm a = FoldEmissionInput(ctx, *node, "A", math::Vector4::Zero, depth - 1);
+				const EmissionTerm b = FoldEmissionInput(ctx, *node, "B", identity, depth - 1);
+				const EmissionTerm alpha = EmissionSplatX(FoldEmissionInput(ctx, *node, "Alpha", math::Vector4(0.5f, 0.5f, 0.5f, 0.5f), depth - 1));
+				EmissionTerm diff;
+				diff.tex = LinSub(b.tex, a.tex);
+				diff.con = LinSub(b.con, a.con);
+				MergeTexture(ctx, diff, b, a);
+				return EmissionAdd(ctx, a, EmissionMul(ctx, diff, alpha));
+			}
+			case MaterialGraphNodeType::OneMinus:
+			{
+				const EmissionTerm x = FoldEmissionInput(ctx, *node, "In", math::Vector4::Zero, depth - 1);
+				EmissionTerm r;
+				r.tex = LinSub(NightLin{}, x.tex);
+				r.con = LinSub(NightLin{ identity, math::Vector4::Zero }, x.con);
+				r.texture = x.texture;
+				return r;
+			}
+			case MaterialGraphNodeType::TexCoord:
+			case MaterialGraphNodeType::NormalMap:
+			default:
+				ctx.approximate = true;
+				return EmissionConstant(identity);
+			}
+		}
+	}
+
+	MaterialGraphEmissionForm MaterialGraph::EvaluateEmissionForm(const std::vector<MaterialGraphParameterOverride>* overrides) const
+	{
+		MaterialGraphEmissionForm form;
+		std::string sourceNodeId;
+		for (const auto& output : outputs)
+		{
+			if (output.semantic != MaterialGraphOutputSemantic::Emissive)
+				continue;
+			if (!output.nodeId.empty() && !output.pinId.empty())
+				sourceNodeId = output.nodeId;
+			break;
+		}
+		if (sourceNodeId.empty())
+		{
+			if (const auto* pbrOut = FindPbrOutputNode(); pbrOut != nullptr)
+			{
+				const char* pinName = OutputSemanticToString(MaterialGraphOutputSemantic::Emissive);
+				for (const auto& connection : connections)
+				{
+					if (connection.toNodeId == pbrOut->id && connection.toPinId == pinName)
+					{
+						sourceNodeId = connection.fromNodeId;
+						break;
+					}
+				}
+			}
+		}
+		if (sourceNodeId.empty())
+			return form;
+
+		EmissionFoldContext ctx{ *this, overrides };
+		const EmissionTerm term = FoldEmissionNode(ctx, sourceNodeId, 32);
+		form.bound = true;
+		form.texDay = term.tex.a;
+		form.texNight = term.tex.b;
+		form.constDay = term.con.a;
+		form.constNight = term.con.b;
+		form.texturePath = term.texture;
+		form.approximate = ctx.approximate;
+		if (term.texture.empty())
+		{
+			// No texture anywhere in the chain: the "texture" coefficients
+			// multiply an implicit 1.
+			form.constDay += form.texDay;
+			form.constNight += form.texNight;
+			form.texDay = math::Vector4::Zero;
+			form.texNight = math::Vector4::Zero;
+		}
+		return form;
+	}
+
 	const MaterialGraphPin* MaterialGraph::FindPin(const std::string& nodeId, const std::string& pinId, MaterialGraphPinDirection direction) const
 	{
 		const auto* node = FindNode(nodeId);

@@ -310,6 +310,19 @@
 		float3 emissive;
 	};
 
+	// Night-gated emission (RtScene bake, e.g. lit windows wired through the
+	// material graph's WeatherScalar "night"): flags = day ratio | night ratio
+	// << 8 (0 = constant emission). The night factor is the graph compiler's
+	// own expression (MaterialGraphCompiler "night"), so GI turns on with the
+	// windows on screen.
+	float RtEmissiveTimeScale(uint flags)
+	{
+		if (flags == 0u)
+			return 1.0f;
+		const float night = saturate(1.0f - g_globalLight.x * 2.0f);
+		return lerp((float)(flags & 0xffu), (float)((flags >> 8) & 0xffu), night) * (1.0f / 255.0f);
+	}
+
 	RtSurface RtGetSurface(RtHit hit, float3 origin, float3 dir)
 	{
 		RtSurface s;
@@ -324,6 +337,7 @@
 		const uint e1 = asuint(tri.e1Emis.w);
 		const uint e2 = asuint(tri.e2EmisFlags.w);
 		s.emissive = float3(f16tof32(e1 & 0xffffu), f16tof32(e1 >> 16), f16tof32(e2 & 0xffffu));
+		s.emissive *= RtEmissiveTimeScale(e2 >> 16);
 		return s;
 	}
 

@@ -209,6 +209,13 @@ namespace HexEngine
 	HVar r_rtDynamic("r_rtDynamic", "Include moving / dynamic-layer meshes (vehicles, props) in the ray tracing scene; their transforms are refit every frame", true, false, true);
 	HVar r_rtRespectGiExclude("r_rtRespectGiExclude", "Skip meshes flagged ExcludeFromGI in the ray tracing scene (off: the flag only stops movers from triggering rebuilds)", false, false, true);
 	HVar r_rtRebuildSeconds("r_rtRebuildSeconds", "Full instance-tree rebuild interval (picks up spawned / despawned meshes); transforms refit every frame in between", 2.0f, 0.1f, 60.0f);
+	// Emissive bake (per triangle, read by DDGI probe rays, SSR traced hits
+	// and r_rtDebug 5). Changing any of these rebakes every BLAS.
+	HVar r_rtEmissiveFlag("r_rtEmissiveFlag", "Which materials' emission lights DDGI: 0 every emissive material, 1 honour 'Emissive Affects GI' on standard materials only (graph materials saved it OFF by default, so the Universe kit's lit windows were dropped), 2 honour it everywhere", 1, 0, 2);
+	HVar r_rtEmissiveSamples("r_rtEmissiveSamples", "Emissive bake: max subdivisions per triangle edge (n^2 texture samples, scaled by the triangle's texel footprint). 1 = the old single centroid sample, which read a lit window on a big atlas triangle as all-or-nothing", 8, 1, 16);
+	HVar r_rtEmissivePeak("r_rtEmissivePeak", "Emissive bake: 0 = the triangle's MEAN emission (energy-correct), 1 = its brightest sample (the voxel GI's max-of-texels look: small lit areas light like the whole triangle glows)", 0.0f, 0.0f, 1.0f);
+	HVar r_rtEmissiveReplace("r_rtEmissiveReplace", "Emissive bake follows the raster's emissive REPLACE model (unlit term = mask * lerp(albedo, emission, mask), mask = saturate(luma(emission))), so GI matches what the screen shows; 0 = raw emission", true, false, true);
+	HVar r_rtEmissiveMaxLuma("r_rtEmissiveMaxLuma", "Emissive bake: per-triangle luminance clamp (fireflies in probes from tiny over-bright emitters). Applied before r_ddgiEmissive", 16.0f, 0.1f, 1000.0f);
 
 	RtScene::~RtScene()
 	{
@@ -238,13 +245,19 @@ namespace HexEngine
 		_instanceCount = 0;
 		_lastGeometryRevision = ~0ull;
 		_tlasDirty = true;
+		_emissiveLogged.clear();
+		_graphEmissionTextures.clear();
 	}
 
 	const RtScene::TexturePixels* RtScene::GetTexturePixels(const Material* material, bool emission)
 	{
 		if (material == nullptr)
 			return nullptr;
-		const auto& texture = material->GetTexture(emission ? MaterialTexture::Emission : MaterialTexture::Albedo);
+		return GetTexturePixels(material->GetTexture(emission ? MaterialTexture::Emission : MaterialTexture::Albedo));
+	}
+
+	const RtScene::TexturePixels* RtScene::GetTexturePixels(const std::shared_ptr<ITexture2D>& texture)
+	{
 		if (!texture)
 			return nullptr;
 		const void* identity = texture.get();
@@ -278,6 +291,165 @@ namespace HexEngine
 		return entry.valid ? &entry : nullptr;
 	}
 
+	bool RtScene::ResolveEmissive(const Material* material, EmissiveSource& out)
+	{
+		out = EmissiveSource{};
+		if (material == nullptr)
+			return false;
+
+		// Graph materials store "Emissive Affects GI" on their PbrOutput node,
+		// which defaults to OFF and was never ticked on the Universe kit's
+		// night-lit buildings; standard materials default it ON, so an OFF
+		// there is a deliberate opt-out (r_rtEmissiveFlag).
+		const bool isGraph = material->_hasGraph || material->_hasGraphInstance;
+		const int32_t flagMode = r_rtEmissiveFlag._val.i32;
+		const bool honourFlag = flagMode >= 2 || (flagMode == 1 && !isGraph);
+		if (honourFlag && !material->GetEmissiveAffectsGI())
+			return false;
+
+		auto toV3 = [](const math::Vector4& v) { return math::Vector3(v.x, v.y, v.z); };
+		auto anyPositive = [](const math::Vector3& v) { return v.x > 1e-6f || v.y > 1e-6f || v.z > 1e-6f; };
+		bool approximate = false;
+		std::string texturePath;
+
+		if (!isGraph)
+		{
+			// DefaultPixel emits ONLY with an emission map (map x colour x
+			// strength); a colour without a map does not glow on screen, so it
+			// must not glow in GI either.
+			out.tex = GetTexturePixels(material, true);
+			if (out.tex == nullptr)
+				return false;
+			const math::Vector4 e = material->_properties.emissiveColour;
+			out.texDay = toV3(e) * std::max(0.0f, e.w);
+			if (!anyPositive(out.texDay))
+				return false;
+		}
+		else
+		{
+			// Graph materials: the emission lives in the graph (the compiled
+			// shader), not in _properties.emissiveColour (strength 0) or the
+			// Emission texture slot (graph textures take slots in compile
+			// order). Fold the Emissive output symbolically instead.
+			const MaterialGraph* graph = nullptr;
+			const std::vector<MaterialGraphParameterOverride>* overrides = nullptr;
+			std::shared_ptr<Material> parent;
+			if (material->_hasGraphInstance && !material->_graphInstance.parentMaterialPath.empty())
+			{
+				parent = Material::Create(material->_graphInstance.parentMaterialPath);
+				if (parent && parent->_hasGraph)
+				{
+					graph = &parent->_graph;
+					overrides = &material->_graphInstance.overrides;
+				}
+			}
+			else if (material->_hasGraph)
+			{
+				graph = &material->_graph;
+			}
+			if (graph == nullptr)
+				return false;
+			const MaterialGraphEmissionForm form = graph->EvaluateEmissionForm(overrides);
+			if (!form.bound)
+				return false;
+			out.texDay = toV3(form.texDay);
+			out.texNight = toV3(form.texNight);
+			out.conDay = toV3(form.constDay);
+			out.conNight = toV3(form.constNight);
+			approximate = form.approximate;
+			if (!form.texturePath.empty())
+			{
+				texturePath = form.texturePath.generic_string();
+				// Same path the graph compiler bound, so this is the resource
+				// cache's instance; held here so the pixel cache's identity key
+				// cannot be recycled by a freed texture.
+				auto& held = _graphEmissionTextures[texturePath];
+				if (!held)
+					held = ITexture2D::Create(form.texturePath);
+				out.tex = GetTexturePixels(held);
+				if (out.tex == nullptr)
+				{
+					// Unreadable texture: drop the textured term rather than
+					// glow at the coefficient's full strength.
+					out.texDay = out.texNight = math::Vector3(0.0f, 0.0f, 0.0f);
+				}
+			}
+			out.night = anyPositive(math::Vector3(std::abs(out.texNight.x), std::abs(out.texNight.y), std::abs(out.texNight.z))) ||
+				anyPositive(math::Vector3(std::abs(out.conNight.x), std::abs(out.conNight.y), std::abs(out.conNight.z)));
+		}
+
+		// Can it emit at all (T = 0 or 1, day or night)?
+		const math::Vector3 nightTex = out.texDay + out.texNight;
+		const math::Vector3 nightCon = out.conDay + out.conNight;
+		if (!anyPositive(out.conDay) && !anyPositive(out.conDay + out.texDay) && !anyPositive(nightCon) && !anyPositive(nightCon + nightTex))
+			return false;
+
+		if (_emissiveLogged.insert(material->GetName()).second)
+		{
+			LOG_INFO("RtScene emissive: '%s' %s%s%s texture='%s'",
+				material->GetName().c_str(),
+				isGraph ? (material->_hasGraphInstance ? "graph instance" : "graph") : "standard",
+				out.night ? ", night-gated" : "",
+				approximate ? ", approximate fold" : "",
+				texturePath.empty() ? (out.tex != nullptr ? "<Emission slot>" : "<none>") : texturePath.c_str());
+		}
+		return true;
+	}
+
+	uint64_t RtScene::EmissiveSignature(const Material* material)
+	{
+		if (material == nullptr)
+			return 0;
+		uint64_t h = 1469598103934665603ull;
+		auto mix = [&h](const void* data, size_t size)
+		{
+			const uint8_t* p = static_cast<const uint8_t*>(data);
+			for (size_t i = 0; i < size; ++i)
+			{
+				h ^= p[i];
+				h *= 1099511628211ull;
+			}
+		};
+		const uint8_t flags[3] = {
+			static_cast<uint8_t>(material->GetEmissiveAffectsGI() ? 1 : 0),
+			static_cast<uint8_t>(material->_hasGraph ? 1 : 0),
+			static_cast<uint8_t>(material->_hasGraphInstance ? 1 : 0) };
+		mix(flags, sizeof(flags));
+		mix(&material->_properties.emissiveColour, sizeof(math::Vector4));
+		for (int32_t i = 0; i < MaterialTexture::Count; ++i)
+		{
+			const void* t = material->GetTexture(static_cast<MaterialTexture>(i)).get();
+			mix(&t, sizeof(t));
+		}
+		// A graph edit recompiles into a new shader (the generated file name
+		// hashes the source), so its pointer tracks tint / wiring changes.
+		const auto shader = material->GetStandardShader();
+		const void* s = shader.get();
+		mix(&s, sizeof(s));
+		return h;
+	}
+
+	uint64_t RtScene::EmissiveSettingsHash() const
+	{
+		uint64_t h = 1469598103934665603ull;
+		auto mixf = [&h](float v)
+		{
+			uint32_t bits = 0;
+			std::memcpy(&bits, &v, sizeof(bits));
+			for (int i = 0; i < 4; ++i)
+			{
+				h ^= (bits >> (i * 8)) & 0xffu;
+				h *= 1099511628211ull;
+			}
+		};
+		mixf(static_cast<float>(r_rtEmissiveFlag._val.i32));
+		mixf(static_cast<float>(r_rtEmissiveSamples._val.i32));
+		mixf(r_rtEmissivePeak._val.f32);
+		mixf(r_rtEmissiveReplace._val.b ? 1.0f : 0.0f);
+		mixf(r_rtEmissiveMaxLuma._val.f32);
+		return h | 1ull; // never 0: 0 means "nothing baked yet"
+	}
+
 	bool RtScene::BuildBlas(const BlasKey& key, BlasEntry& entry)
 	{
 		const Mesh* mesh = key.mesh;
@@ -301,20 +473,15 @@ namespace HexEngine
 			const math::Vector4 t = material->GetGiAlbedoTint();
 			tint = math::Vector3(std::clamp(t.x, 0.0f, 1.0f), std::clamp(t.y, 0.0f, 1.0f), std::clamp(t.z, 0.0f, 1.0f));
 		}
-		math::Vector3 emissiveBase(0.0f, 0.0f, 0.0f);
-		const TexturePixels* emissiveTex = nullptr;
-		if (material != nullptr && material->GetEmissiveAffectsGI())
-		{
-			// DefaultPixel emits ONLY with an emission map (map x colour x
-			// strength); a colour without a map does not glow on screen, so it
-			// must not glow in GI either.
-			emissiveTex = GetTexturePixels(material, true);
-			if (emissiveTex != nullptr)
-			{
-				const math::Vector4 e = material->_properties.emissiveColour;
-				emissiveBase = math::Vector3(e.x, e.y, e.z) * std::max(0.0f, e.w);
-			}
-		}
+		EmissiveSource emis;
+		const bool emits = ResolveEmissive(material, emis);
+		const bool emisReplace = r_rtEmissiveReplace._val.b;
+		const float emisPeak = std::clamp(r_rtEmissivePeak._val.f32, 0.0f, 1.0f);
+		const int32_t emisMaxSubdiv = std::clamp(r_rtEmissiveSamples._val.i32, 1, 16);
+		const float emisMaxLuma = std::max(0.1f, r_rtEmissiveMaxLuma._val.f32);
+		entry.emissiveTris = 0;
+		entry.nightTris = 0;
+		auto luma = [](const math::Vector3& c) { return c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f; };
 
 		auto sampleTex = [](const TexturePixels& tex, math::Vector2 uv) -> math::Vector3
 		{
@@ -368,9 +535,122 @@ namespace HexEngine
 			math::Vector3 albedo = tint;
 			if (albedoTex != nullptr)
 				albedo *= sampleTex(*albedoTex, uv);
-			math::Vector3 emissive = emissiveBase;
-			if (emissiveTex != nullptr && emissiveBase.LengthSquared() > 0.0f)
-				emissive *= sampleTex(*emissiveTex, uv);
+			// Emission: the MEAN over the triangle's texture footprint (k x k
+			// sub-triangle centroids, k from the texel area), not one centroid
+			// texel - a lit window on a big atlas triangle used to read as 0 or
+			// full, losing most emitters and blowing up a few. Day and night
+			// endpoints are baked separately; a night-gated triangle stores the
+			// brighter one plus both endpoint ratios in the flag bits
+			// (RtGetSurface lerps them by the night factor at trace time).
+			math::Vector3 emissive(0.0f, 0.0f, 0.0f);
+			uint32_t emisFlags = 0u;
+			if (emits)
+			{
+				const math::Vector2 t0 = verts[i0]._texcoord * uvScale;
+				const math::Vector2 t1 = verts[i1]._texcoord * uvScale;
+				const math::Vector2 t2 = verts[i2]._texcoord * uvScale;
+				const math::Vector2 d1 = t1 - t0;
+				const math::Vector2 d2 = t2 - t0;
+				const TexturePixels* footprintTex = emis.tex != nullptr ? emis.tex : (emisReplace ? albedoTex : nullptr);
+				float texels = 0.0f;
+				if (footprintTex != nullptr)
+					texels = 0.5f * std::abs(d1.x * d2.y - d1.y * d2.x) * static_cast<float>(footprintTex->width) * static_cast<float>(footprintTex->height);
+				if (!(texels >= 0.0f))
+					texels = 0.0f; // NaN texcoords
+				texels = std::min(texels, 1e6f);
+				// ~4 texels (of the <=256 px bake copy) per sample.
+				const int32_t k = std::clamp(static_cast<int32_t>(std::ceil(std::sqrt(texels * 0.25f))), 1, emisMaxSubdiv);
+				const float invK = 1.0f / static_cast<float>(k);
+
+				math::Vector3 sumDay(0.0f, 0.0f, 0.0f);
+				math::Vector3 sumNight(0.0f, 0.0f, 0.0f);
+				math::Vector3 peakDay(0.0f, 0.0f, 0.0f);
+				math::Vector3 peakNight(0.0f, 0.0f, 0.0f);
+				float peakDayL = -1.0f;
+				float peakNightL = -1.0f;
+				int32_t count = 0;
+				const math::Vector3 zero(0.0f, 0.0f, 0.0f);
+				auto replaceTerm = [&](const math::Vector3& e, const math::Vector3& base)
+				{
+					// The raster's REPLACE model: gbuffer diffuse = lerp(base, e, m)
+					// and the deferred pass lerps lit -> that diffuse by m, so the
+					// unlit (emitted) part on screen is m * lerp(base, e, m).
+					const float m = std::clamp(luma(e), 0.0f, 1.0f);
+					return (base + (e - base) * m) * m;
+				};
+				auto evalAt = [&](float a, float b)
+				{
+					const math::Vector2 suv = t0 + d1 * a + d2 * b;
+					const math::Vector3 T = emis.tex != nullptr ? sampleTex(*emis.tex, suv) : math::Vector3(1.0f, 1.0f, 1.0f);
+					math::Vector3 eDay = math::Vector3::Max(T * emis.texDay + emis.conDay, zero);
+					math::Vector3 eNight = math::Vector3::Max(T * (emis.texDay + emis.texNight) + emis.conDay + emis.conNight, zero);
+					if (emisReplace)
+					{
+						math::Vector3 base = tint;
+						if (albedoTex != nullptr)
+							base *= sampleTex(*albedoTex, suv);
+						eDay = replaceTerm(eDay, base);
+						eNight = replaceTerm(eNight, base);
+					}
+					sumDay += eDay;
+					sumNight += eNight;
+					const float lDay = luma(eDay);
+					const float lNight = luma(eNight);
+					if (lDay > peakDayL) { peakDayL = lDay; peakDay = eDay; }
+					if (lNight > peakNightL) { peakNightL = lNight; peakNight = eNight; }
+					++count;
+				};
+				// Uniform k-subdivision: k(k+1)/2 upward + k(k-1)/2 downward
+				// sub-triangles, sampled at their centroids (k^2 samples).
+				for (int32_t si = 0; si < k; ++si)
+				{
+					for (int32_t sj = 0; sj < k - si; ++sj)
+					{
+						evalAt((static_cast<float>(si) + 1.0f / 3.0f) * invK, (static_cast<float>(sj) + 1.0f / 3.0f) * invK);
+						if (si + sj <= k - 2)
+							evalAt((static_cast<float>(si) + 2.0f / 3.0f) * invK, (static_cast<float>(sj) + 2.0f / 3.0f) * invK);
+					}
+				}
+				const float invCount = 1.0f / static_cast<float>(std::max(count, 1));
+				const math::Vector3 meanDay = sumDay * invCount;
+				const math::Vector3 meanNight = sumNight * invCount;
+				const math::Vector3 vDay = meanDay + (peakDay - meanDay) * emisPeak;
+				const math::Vector3 vNight = meanNight + (peakNight - meanNight) * emisPeak;
+				if (!emis.night)
+				{
+					emissive = vDay;
+				}
+				else
+				{
+					const float lDay = luma(vDay);
+					const float lNight = luma(vNight);
+					const float lMax = std::max(lDay, lNight);
+					if (lMax > 1e-6f)
+					{
+						emissive = lNight >= lDay ? vNight : vDay;
+						const uint32_t r0 = static_cast<uint32_t>(std::clamp(lDay / lMax, 0.0f, 1.0f) * 255.0f + 0.5f);
+						const uint32_t r1 = static_cast<uint32_t>(std::clamp(lNight / lMax, 0.0f, 1.0f) * 255.0f + 0.5f);
+						// One ratio is always 255, so a gated triangle never
+						// packs 0 (0 = ungated). Equal endpoints need no gate.
+						emisFlags = (r0 == 255u && r1 == 255u) ? 0u : (r0 | (r1 << 8));
+					}
+				}
+				const float l = luma(emissive);
+				if (l > emisMaxLuma)
+					emissive *= emisMaxLuma / l;
+				emissive = math::Vector3::Min(emissive, math::Vector3(60000.0f, 60000.0f, 60000.0f)); // half range
+				if (luma(emissive) > 1e-6f)
+				{
+					++entry.emissiveTris;
+					if (emisFlags != 0u)
+						++entry.nightTris;
+				}
+				else
+				{
+					emissive = zero;
+					emisFlags = 0u;
+				}
+			}
 
 			GpuTri tri = {};
 			tri.v0[0] = p0.x; tri.v0[1] = p0.y; tri.v0[2] = p0.z;
@@ -381,7 +661,9 @@ namespace HexEngine
 			const uint32_t b = static_cast<uint32_t>(std::clamp(albedo.z, 0.0f, 1.0f) * 255.0f + 0.5f);
 			tri.albedo = r | (g << 8) | (b << 16) | (255u << 24);
 			tri.emisRG = PackHalf2(emissive.x, emissive.y);
-			tri.emisBFlags = PackHalf2(emissive.z, 0.0f);
+			// Low half: emissive B. High 16 bits: emissive flags (0 = constant;
+			// else day ratio | night ratio << 8, see RtGetSurface).
+			tri.emisBFlags = static_cast<uint32_t>(DirectX::PackedVector::XMConvertFloatToHalf(emissive.z)) | (emisFlags << 16);
 			tris.push_back(tri);
 
 			BuildPrim prim = {};
@@ -585,6 +867,17 @@ namespace HexEngine
 			g_pEnv->_graphicsDevice->GetBackend() != GraphicsBackend::D3D11)
 			return false;
 
+		// Every BLAS bakes emission with the r_rtEmissive* settings: when they
+		// change, start over (a per-BLAS rebake would leave the old triangle
+		// ranges behind as garbage in the shared buffers).
+		const uint64_t emissiveSettings = EmissiveSettingsHash();
+		if (emissiveSettings != _emissiveSettingsHash)
+		{
+			if (_emissiveSettingsHash != 0)
+				Destroy();
+			_emissiveSettingsHash = emissiveSettings;
+		}
+
 		const float radius = std::max(32.0f, r_rtRadius._val.f32);
 		const uint64_t geometryRevision = scene->GetGiGeometryRevision();
 		const bool moved = (cameraPosition - _lastBuildCenter).LengthSquared() > (radius * 0.125f) * (radius * 0.125f);
@@ -658,13 +951,18 @@ namespace HexEngine
 			BlasEntry& entry = _blas[key];
 			const TexturePixels* tex = GetTexturePixels(material, false);
 			const void* albedoIdentity = tex ? tex->identity : nullptr;
-			if (!entry.valid || entry.geometryRevision != meshPtr->GetGeometryRevision() || entry.albedoIdentity != albedoIdentity)
+			const uint64_t emissiveSignature = EmissiveSignature(material);
+			if (!entry.valid || entry.geometryRevision != meshPtr->GetGeometryRevision() || entry.albedoIdentity != albedoIdentity ||
+				entry.emissiveSignature != emissiveSignature)
 			{
 				if (budget <= 0)
 				{
 					++pending;
 					continue;
 				}
+				// Only once the rebake really runs: set earlier, an over-budget
+				// frame would mark a stale bake current and it would never rerun.
+				entry.emissiveSignature = emissiveSignature;
 				// A rebuilt BLAS is appended; the old range becomes garbage
 				// (reclaimed by Destroy on scene change - meshes rarely change).
 				const auto b0 = std::chrono::high_resolution_clock::now();
@@ -723,8 +1021,18 @@ namespace HexEngine
 		++_revision;
 
 		_stats.blasCount = 0;
+		_stats.emissiveBlas = 0;
+		_stats.emissiveTriangles = 0;
+		_stats.nightGatedTriangles = 0;
 		for (const auto& [k, e] : _blas)
-			_stats.blasCount += e.valid ? 1u : 0u;
+		{
+			if (!e.valid)
+				continue;
+			++_stats.blasCount;
+			_stats.emissiveBlas += e.emissiveTris > 0 ? 1u : 0u;
+			_stats.emissiveTriangles += e.emissiveTris;
+			_stats.nightGatedTriangles += e.nightTris;
+		}
 		_stats.blasTriangles = static_cast<uint32_t>(_tris.size());
 		_stats.blasNodes = static_cast<uint32_t>(_blasNodes.size());
 		_stats.instances = _instanceCount;
