@@ -14,6 +14,8 @@ namespace HexEngine
 	class Scene;
 
 	inline const int32_t TreeListLineHeight = 20;
+	inline const int32_t TreeListIndent = 16;			// per nesting level
+	inline const int32_t TreeListChevronWidth = 16;	// expand/collapse hit zone at the start of a row
 
 	class HEX_API ListNode
 	{

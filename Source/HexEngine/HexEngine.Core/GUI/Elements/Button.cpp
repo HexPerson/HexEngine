@@ -1,6 +1,7 @@
 
 #include "Button.hpp"
 #include "../GuiRenderer.hpp"
+#include <algorithm>
 
 namespace HexEngine
 {
@@ -17,73 +18,107 @@ namespace HexEngine
 	{
 	}
 
+	namespace
+	{
+		bool IsPrimaryMouseHeld()
+		{
+			const int button = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+			return (GetAsyncKeyState(button) & 0x8000) != 0;
+		}
+
+		math::Color Mix(const math::Color& a, const math::Color& b, float t)
+		{
+			return math::Color(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w);
+		}
+	}
+
 	void Button::Render(GuiRenderer* renderer, uint32_t w, uint32_t h)
 	{
-		auto pos = GetAbsolutePosition();		
+		auto pos = GetAbsolutePosition();
 
-		bool hovering = IsMouseOver(true) && IsInputEnabled();
-
-		if (hovering != _wasHovering)
+		const bool hovering = IsInputEnabled() && IsMouseOver(true);
+		const bool pressed = hovering && IsPrimaryMouseHeld();
+		if (hovering != _wasHovering || pressed != _wasPressed)
 		{
 			_wasHovering = hovering;
+			_wasPressed = pressed;
 			_canvas.Redraw();
 		}
 
 		if (_canvas.BeginDraw(renderer, _size.x, _size.y))
 		{
-			int32_t x = 0;
-			int32_t y = 0;
+			// One soft border; hover lifts the fill, press sinks it. A highlight
+			// override marks a state (active mode, pending changes, destructive
+			// action) and replaces the neutral fill.
+			math::Color fill = pressed ? Palette::Surface2
+				: hovering ? renderer->_style.button_back2
+				: renderer->_style.button_back;
+			math::Color border = hovering ? Palette::Surface5 : Palette::Line;
+			math::Color textColour = hovering ? Palette::TextBright : renderer->_style.text_regular;
 
-			// A highlight override marks a button as being in a state (active
-			// mode, pending changes, destructive action): it replaces the
-			// neutral fill, and lifts slightly toward white on hover.
-			math::Color fill = hovering ? renderer->_style.button_back2 : renderer->_style.button_back;
-			math::Color textColour = renderer->_style.text_regular;
-			if (_hasHighlightOverride)
+			const bool ghostIdle = _ghost && !hovering;
+			if (_ghost && hovering)
+			{
+				fill = pressed ? Mix(_ghostHoverFill, Palette::Void, 0.25f) : _ghostHoverFill;
+				border = fill;
+				textColour = Palette::TextBright;
+			}
+			else if (ghostIdle)
+			{
+				textColour = Palette::TextMuted;
+			}
+			else if (_hasHighlightOverride)
 			{
 				fill = _highlightOverride;
-				if (hovering)
-				{
-					constexpr float lift = 0.15f;
-					fill = math::Color(
-						fill.x + (1.0f - fill.x) * lift,
-						fill.y + (1.0f - fill.y) * lift,
-						fill.z + (1.0f - fill.z) * lift,
-						fill.w);
-				}
+				if (pressed)
+					fill = Mix(fill, Palette::Void, 0.25f);
+				else if (hovering)
+					fill = Mix(fill, math::Color(1, 1, 1, fill.w), 0.15f);
+				border = Mix(fill, Palette::Void, 0.35f);
 
 				// Dark text on light fills (e.g. bright green), light text otherwise.
 				const float luma = 0.2126f * fill.x + 0.7152f * fill.y + 0.0722f * fill.z;
 				textColour = luma > 0.5f ? Palette::TextOnAccent : Palette::TextBright;
 			}
 
-			renderer->FillQuad(x, y, _size.x, _size.y, fill);
-
-			renderer->Frame(x, y, _size.x, _size.y, 1, Palette::Void);
-
-			if (hovering)
-				renderer->Frame(x + 1, y + 1, _size.x - 2, _size.y - 2, 1, renderer->_style.button_border);
+			if (!ghostIdle)
+			{
+				renderer->FillQuad(0, 0, _size.x, _size.y, fill);
+				// A hairline of light along the top edge gives raised buttons some depth.
+				if (!pressed && !_ghost)
+					renderer->FillQuad(1, 1, _size.x - 2, 1, Palette::WithAlpha(Palette::TextBright, hovering ? 0.08f : 0.05f));
+				renderer->Frame(0, 0, _size.x, _size.y, 1, border);
+			}
 
 			auto centre = Point().GetCenter(_size);
+			const int32_t pressOffset = pressed ? 1 : 0;
 
 			if (_icon)
 			{
+				const int32_t iconSize = std::max(4, _size.y - 4);
 				renderer->FillTexturedQuad(_icon.get(),
-					centre.x - (_size.y / 2) + 1,
-					centre.y - (_size.y / 2) + 1,
-					_size.y - 2,
-					_size.y - 2,
-					math::Color(0xFFFFFFFF));
+					centre.x - iconSize / 2,
+					centre.y - iconSize / 2 + pressOffset,
+					iconSize,
+					iconSize,
+					hovering ? Palette::TextBright : Palette::TextPrimary);
 			}
 			else
 			{
-				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Small, centre.x, centre.y, textColour, FontAlign::CentreLR | FontAlign::CentreUD, _label);
+				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, centre.x, centre.y + pressOffset, textColour, FontAlign::CentreLR | FontAlign::CentreUD, _label);
 			}
 
 			_canvas.EndDraw(renderer);
 		}
 
 		_canvas.Present(renderer, pos.x, pos.y, _size.x, _size.y);
+	}
+
+	void Button::SetGhostStyle(const math::Color& hoverFill)
+	{
+		_ghost = true;
+		_ghostHoverFill = hoverFill;
+		_canvas.Redraw();
 	}
 
 	void Button::SetIcon(std::shared_ptr<ITexture2D> icon)

@@ -3,6 +3,7 @@
 #include "../GuiRenderer.hpp"
 #include "../UIManager.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace HexEngine
 {
@@ -17,9 +18,9 @@ namespace HexEngine
 		int32_t xpos = 90;
 		for (int i = 0; i < 3; ++i)
 		{
-			_lineEdits[i] = new InputFloat(this, Point(xpos, 0), Point(Vector3EditBoxWidth, size.y), L"", &((float*)&vector->x)[i], -9999.0f, 9999.0f, 0.1f);
+			_lineEdits[i] = new InputFloat(this, Point(xpos, 0), Point(Vector3EditBoxWidth, size.y), L"", &((float*)&vector->x)[i], -9999.0f, 9999.0f, 0.1f, 3);
 
-			_lineEdits[i]->SetValue(std::format(L"{:.3f}", ((float*)&vector->x)[i]));	
+			_lineEdits[i]->SetValue(_lineEdits[i]->FormatValue(((float*)&vector->x)[i]));	
 			_lineEdits[i]->SetOnDrag(std::bind(&Vector3Edit::OnSetAxisValueFloat, this, i, std::placeholders::_1));
 			_lineEdits[i]->SetOnInputFn(std::bind(&Vector3Edit::OnSetAxisValue, this, i, std::placeholders::_1, std::placeholders::_2));
 
@@ -40,7 +41,12 @@ namespace HexEngine
 		{
 			math::Vector3 changedValue = *_vector;
 
-			((float*)&changedValue.x)[axis] = std::stof(value);
+			// Unparsable text (e.g. "-" mid-typing): keep the current value.
+			wchar_t* end = nullptr;
+			const float parsed = std::wcstof(value.c_str(), &end);
+			if (end == value.c_str() || !std::isfinite(parsed))
+				return;
+			((float*)&changedValue.x)[axis] = parsed;
 
 			if (_callback)
 				_callback(changedValue);
@@ -91,7 +97,7 @@ namespace HexEngine
 			// Update the line edits if the vector changed
 			if (((float*)&_vector->x)[i] != ((float*)&_lastVectorVal.x)[i])
 			{
-				_lineEdits[i]->SetValue(std::format(L"{:.3f}", ((float*)&_vector->x)[i]));
+				_lineEdits[i]->SetValue(_lineEdits[i]->FormatValue(((float*)&_vector->x)[i]));
 			}
 
 			auto editPos = _lineEdits[i]->GetAbsolutePosition();

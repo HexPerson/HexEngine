@@ -30,6 +30,20 @@ namespace HexEngine
 		virtual void OnRemoveChild(Element* child) override;
 
 		virtual void Render(GuiRenderer* renderer, uint32_t w, uint32_t h) override;
+		virtual bool OnInputEvent(InputEvent event, InputData* data) override;
+
+		using OnCollapseToggledFn = std::function<void(ComponentWidget* widget, bool collapsed)>;
+
+		/**
+		 * @brief Clicking the header folds the panel down to its title bar. Off
+		 * by default (dialogs built from panels keep them open); the Inspector
+		 * turns it on and re-stacks its panels from onToggled.
+		 */
+		void SetCollapsible(bool collapsible, OnCollapseToggledFn onToggled = nullptr);
+		/** Hides / shows the rows (header buttons stay). Call after the rows exist. */
+		void SetCollapsed(bool collapsed);
+		bool IsCollapsed() const { return _collapsed; }
+		const std::wstring& GetLabel() const { return _label; }
 
 		Point GetNextPos();
 
@@ -74,6 +88,10 @@ namespace HexEngine
 		int32_t _totalHeight = 0;
 		std::wstring _label;
 		bool _overrideActive = false;
+		bool _collapsible = false;
+		bool _collapsed = false;
+		std::vector<Element*> _hiddenByCollapse;	// rows this widget disabled, re-enabled on expand
+		OnCollapseToggledFn _onCollapseToggled;
 		bool _layoutDirty = true;
 		int32_t _sharedLabelColumn = 0;
 		int32_t _laidOutWidth = -1;

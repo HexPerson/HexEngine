@@ -414,6 +414,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClInclude Include="GUI\Elements\Point.hpp" />
     <ClInclude Include="GUI\Elements\ScrollView.hpp" />
     <ClInclude Include="GUI\Elements\SearchPopup.hpp" />
+    <ClInclude Include="GUI\Elements\UiDraw.hpp" />
     <ClInclude Include="GUI\Elements\Palette.hpp" />
     <ClInclude Include="GUI\Elements\Style.hpp" />
     <ClInclude Include="GUI\Elements\TabItem.hpp" />

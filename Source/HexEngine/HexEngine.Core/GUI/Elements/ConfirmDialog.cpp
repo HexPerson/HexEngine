@@ -11,7 +11,7 @@ namespace HexEngine
 		constexpr int32_t kButtonHeight = 26;
 		constexpr int32_t kButtonGap = 8;
 		constexpr int32_t kMinButtonWidth = 96;
-		constexpr Style::FontSize kFont = Style::FontSize::Small;
+		constexpr Style::FontSize kFont = Style::FontSize::Tiny;
 
 		int32_t MeasureWidth(GuiRenderer* renderer, const std::wstring& text)
 		{

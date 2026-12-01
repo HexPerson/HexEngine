@@ -224,6 +224,7 @@ namespace HexEditor
 				return true;
 			});
 		_runButton->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/play.png"));
+		_runButton->SetTooltip(L"Play the game in the editor");
 
 		_stopButton = new HexEngine::Button(
 			this,
@@ -236,6 +237,7 @@ namespace HexEditor
 				return true;
 			});
 		_stopButton->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/stop.png"));
+		_stopButton->SetTooltip(L"Stop playing and restore the scene");
 
 		_savePrefabButton = new HexEngine::Button(
 			this,

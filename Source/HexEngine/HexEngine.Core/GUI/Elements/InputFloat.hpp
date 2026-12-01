@@ -16,6 +16,9 @@ namespace HexEngine
 		virtual bool OnInputEvent(InputEvent event, InputData* data) override;
 		void SetOnDrag(OnDrag fn);
 
+		/** Text for `value` in this field's fixed number of decimals. */
+		std::wstring FormatValue(float value) const;
+
 	private:
 		void CommitTextValue();
 
@@ -24,6 +27,7 @@ namespace HexEngine
 		float _min;
 		float _max;
 		float _scale;
+		int32_t _decimalPlaces = 2;
 		bool _dragging = false;
 		int32_t _startDrag = -1;
 		OnDrag _onDrag = nullptr;

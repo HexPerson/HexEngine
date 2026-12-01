@@ -5,6 +5,7 @@
 #include "Vector2Edit.hpp"
 #include "Vector3Edit.hpp"
 #include "../GuiRenderer.hpp"
+#include "UiDraw.hpp"
 #include <algorithm>
 
 namespace HexEngine
@@ -50,6 +51,7 @@ namespace HexEngine
 	{
 		Element::OnRemoveChild(child);
 
+		std::erase(_hiddenByCollapse, child);
 		MarkLayoutDirty();
 		RemoveComponentChild(child);
 	}
@@ -276,6 +278,17 @@ namespace HexEngine
 		root->ApplyLayout();
 	}
 
+	namespace
+	{
+		constexpr int32_t kHeaderBand = 22;		// title bar height
+		constexpr int32_t kFirstRowY = 30;		// first row, under the title bar
+		constexpr int32_t kBodyPadding = 30;	// total height = rows + this (10 px bottom margin after the last row's own 10)
+		constexpr int32_t kCollapsedHeight = kHeaderBand + 1;
+		constexpr int32_t kChevronX = 12;
+		constexpr int32_t kTitleX = 10;
+		constexpr int32_t kTitleXCollapsible = 24;
+	}
+
 	void ComponentWidget::Render(GuiRenderer* renderer, uint32_t w, uint32_t h)
 	{
 		// Children render after this, so they pick up the new layout this frame.
@@ -285,41 +298,112 @@ namespace HexEngine
 		}
 
 		auto pos = GetAbsolutePosition();
+		const int32_t height = GetTotalHeight();
 
 		const math::Color background = _overrideActive
 			? Palette::SuccessSurface
 			: renderer->_style.inspector_widget_back;
 		const math::Color border = _overrideActive
 			? Palette::SuccessBorder
-			: renderer->_style.win_border;
+			: Palette::Line;
 
-		renderer->FillQuad(pos.x, pos.y, _size.x, _totalHeight + 30, background);
-		renderer->Frame(pos.x, pos.y, _size.x, _totalHeight + 30, 1, border);
+		renderer->FillQuad(pos.x, pos.y, _size.x, height, background);
 
-		renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, pos.x + _size.x / 2, pos.y + 2, renderer->_style.text_highlight, FontAlign::CentreLR, _label, TextEffectSettings::Shadow());
+		// Title bar: a slightly lifted band with a hairline under it.
+		const bool headerHovered = _collapsible && IsMouseOverClipped(pos.x, pos.y, _size.x, kHeaderBand);
+		renderer->FillQuad(pos.x, pos.y, _size.x, kHeaderBand,
+			Palette::WithAlpha(Palette::TextBright, headerHovered ? 0.07f : 0.035f));
+		if (!_collapsed)
+			renderer->FillQuad(pos.x, pos.y + kHeaderBand, _size.x, 1, Palette::WithAlpha(Palette::Void, 0.6f));
+
+		renderer->Frame(pos.x, pos.y, _size.x, height, 1, border);
+
+		auto* font = renderer->_style.font.get();
+		const int32_t titleY = pos.y + kHeaderBand / 2;
+		int32_t titleX = pos.x + kTitleX;
+		if (_collapsible)
+		{
+			UiDraw::Chevron(renderer, pos.x + kChevronX, titleY, 6, !_collapsed, headerHovered ? Palette::TextBright : Palette::TextMuted);
+			titleX = pos.x + kTitleXCollapsible;
+		}
+
+		renderer->PrintText(font, (uint8_t)Style::FontSize::Tiny, titleX, titleY, Palette::TextBright, FontAlign::CentreUD, _label);
 
 		if (_overrideActive)
 		{
-			renderer->PrintText(
-				renderer->_style.font.get(),
-				(uint8_t)Style::FontSize::Tiny,
-				pos.x + _size.x - 8,
-				pos.y + 2,
-				Palette::SuccessText,
-				FontAlign::Right,
-				L"OVERRIDE",
-				TextEffectSettings::Shadow());
+			// Badge right after the title (the header's right end holds buttons).
+			int32_t titleW = 0, titleH = 0;
+			font->MeasureText((uint8_t)Style::FontSize::Tiny, _label, titleW, titleH);
+			renderer->PrintText(font, (uint8_t)Style::FontSize::Tiny, titleX + titleW + 10, titleY,
+				Palette::SuccessText, FontAlign::CentreUD, L"OVERRIDE");
+		}
+	}
+
+	bool ComponentWidget::OnInputEvent(InputEvent event, InputData* data)
+	{
+		// Header buttons (remove, revert) are children, so they see the click first.
+		if (_collapsible && event == InputEvent::MouseDown && data->MouseDown.button == VK_LBUTTON)
+		{
+			const auto pos = GetAbsolutePosition();
+			if (IsMouseOverClipped(pos.x, pos.y, _size.x, kHeaderBand))
+			{
+				SetCollapsed(!_collapsed);
+				if (_onCollapseToggled)
+					_onCollapseToggled(this, _collapsed);
+				return true;
+			}
+		}
+
+		return Element::OnInputEvent(event, data);
+	}
+
+	void ComponentWidget::SetCollapsible(bool collapsible, OnCollapseToggledFn onToggled)
+	{
+		_collapsible = collapsible;
+		_onCollapseToggled = std::move(onToggled);
+		if (!collapsible && _collapsed)
+			SetCollapsed(false);
+	}
+
+	void ComponentWidget::SetCollapsed(bool collapsed)
+	{
+		if (_collapsed == collapsed)
+			return;
+
+		_collapsed = collapsed;
+
+		if (collapsed)
+		{
+			_hiddenByCollapse.clear();
+			for (Element* child : _children)
+			{
+				// Rows only; header furniture (title-bar buttons) stays usable.
+				if (child == nullptr || child->WantsDeletion() || child->GetPosition().y < kHeaderHeight || !child->IsEnabled())
+					continue;
+				child->DisableRecursive();
+				_hiddenByCollapse.push_back(child);
+			}
+		}
+		else
+		{
+			for (Element* child : _hiddenByCollapse)
+			{
+				if (std::find(_children.begin(), _children.end(), child) != _children.end() && !child->WantsDeletion())
+					child->EnableRecursive();
+			}
+			_hiddenByCollapse.clear();
+			MarkLayoutDirty();
 		}
 	}
 
 	Point ComponentWidget::GetNextPos()
 	{
-		return Point(kContentPadding, 22 + _totalHeight);
+		return Point(kContentPadding, kFirstRowY + _totalHeight);
 	}
 
 	int32_t ComponentWidget::GetTotalHeight() const
 	{
-		return _totalHeight + 30;
+		return _collapsed ? kCollapsedHeight : _totalHeight + kBodyPadding;
 	}
 
 	void ComponentWidget::SetOverrideActive(bool active)

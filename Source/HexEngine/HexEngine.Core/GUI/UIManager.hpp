@@ -47,6 +47,7 @@ namespace HexEngine
 
 	private:
 		void RenderElement(Element* element, GuiRenderer* renderer);
+		void RenderTooltip(GuiRenderer* renderer);
 		bool SendInputToElement(Element* element, InputEvent event, InputData* data);
 		
 		void ForEachElementImpl(Element* element, std::function<void(Element*)> doAction);
@@ -69,5 +70,10 @@ namespace HexEngine
 		bool _backgroundBlurEnabled = false;
 		std::recursive_mutex _lock;
 		Element* _inputFocs = nullptr;
+		// Tooltips: the top-most hovered element with one this frame, the one
+		// being timed, and since when (ms tick).
+		Element* _tooltipCandidate = nullptr;
+		Element* _tooltipElement = nullptr;
+		uint64_t _tooltipSince = 0;
 	};
 }

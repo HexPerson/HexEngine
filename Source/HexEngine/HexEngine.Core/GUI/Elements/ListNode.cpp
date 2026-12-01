@@ -2,6 +2,7 @@
 #include "ListNode.hpp"
 #include "TreeList.hpp"
 #include "../GuiRenderer.hpp"
+#include "UiDraw.hpp"
 
 namespace HexEngine
 {
@@ -28,21 +29,27 @@ namespace HexEngine
 
 	void ListNode::Render(GuiRenderer* renderer, const Point& position, const Point& size)
 	{
-		if (_child)
-		{
-			const int32_t arrowX = _list->GetAbsolutePosition().x + _list->GetSize().x - TreeListLineHeight * 2;
-			renderer->FillTexturedQuad(_arrowIcon.get(), arrowX, position.y, TreeListLineHeight, TreeListLineHeight, Palette::Accent, _isOpen ? 0.0f : 90.0f);
-		}
-		
-		renderer->FillTexturedQuad(GetIcon(), position.x + 4, position.y + 1, 16, 16, math::Color(1, 1, 1, 1));
+		// [chevron][icon] label  badge
+		const int32_t centreY = position.y + TreeListLineHeight / 2;
+		const bool selected = _list != nullptr &&
+			(_list->GetSelectedItem() == this || _list->GetMultiSelection().count(this) > 0);
 
-		renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, position.x + 24, position.y + TreeListLineHeight / 2, renderer->_style.text_regular, FontAlign::CentreUD, GetLabel());
+		if (_child)
+			UiDraw::Chevron(renderer, position.x + TreeListChevronWidth / 2, centreY, 6, _isOpen, selected ? Palette::TextPrimary : Palette::TextMuted);
+
+		const int32_t iconX = position.x + TreeListChevronWidth + 2;
+		if (auto* icon = GetIcon(); icon != nullptr)
+			renderer->FillTexturedQuad(icon, iconX, position.y + 2, 16, 16, math::Color(1, 1, 1, 1));
+
+		const int32_t labelX = iconX + 16 + 6;
+		renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, labelX, centreY,
+			selected ? Palette::TextBright : renderer->_style.text_regular, FontAlign::CentreUD, GetLabel());
 
 		if (!_badge.empty())
 		{
 			int32_t labelWidth = 0, labelHeight = 0;
 			renderer->_style.font->MeasureText((uint8_t)Style::FontSize::Tiny, GetLabel(), labelWidth, labelHeight);
-			renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, position.x + 24 + labelWidth + 8, position.y + TreeListLineHeight / 2, _badgeColour, FontAlign::CentreUD, _badge);
+			renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, labelX + labelWidth + 8, centreY, _badgeColour, FontAlign::CentreUD, _badge);
 		}
 	}
 

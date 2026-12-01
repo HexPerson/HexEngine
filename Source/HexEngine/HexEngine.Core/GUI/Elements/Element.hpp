@@ -99,6 +99,10 @@ namespace HexEngine
 		const std::string& GetPrefabOverrideComponentName() const { return _prefabOverrideComponentName; }
 		const std::string& GetPrefabOverridePath() const { return _prefabOverridePath; }
 
+		/** Short help text the UI manager shows after the mouse rests on this element. Empty = none. */
+		void SetTooltip(const std::wstring& text) { _tooltip = text; }
+		const std::wstring& GetTooltip() const { return _tooltip; }
+
 	protected:
 		bool _enabled = true;
 		Element* _parent = nullptr;
@@ -118,6 +122,7 @@ namespace HexEngine
 		bool _contributesToParentLayout = true;
 		std::string _prefabOverrideComponentName;
 		std::string _prefabOverridePath;
+		std::wstring _tooltip;
 
 	public:
 		//static Style style;

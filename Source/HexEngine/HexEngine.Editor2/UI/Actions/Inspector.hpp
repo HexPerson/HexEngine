@@ -4,6 +4,7 @@
 #include <HexEngine.Core\HexEngine.hpp>
 #include <HexEngine.Core\GUI\Elements\Button.hpp>
 #include "../PrefabController.hpp"
+#include <unordered_map>
 
 namespace HexEngine
 {
@@ -64,6 +65,10 @@ namespace HexEditor
 		static bool IsDescendantOfElement(const HexEngine::Element* element, const HexEngine::Element* ancestor);
 		bool HasBlockingExternalDialogOpen() const;
 		void ClearInspectorWidgets();
+		// Folds / unfolds a panel (remembered per component type for the session)
+		// and re-stacks the panels under it.
+		void SetupPanelCollapse(HexEngine::ComponentWidget* widget, bool filterActive);
+		void RestackComponentWidgets();
 		virtual void PostRenderChildren(HexEngine::GuiRenderer* renderer, uint32_t w, uint32_t h) override;
 
 	private:
@@ -88,6 +93,7 @@ namespace HexEditor
 		HexEngine::ScrollView* _componentScroll = nullptr;
 		HexEngine::TabView* _tabs = nullptr;
 		HexEngine::SearchPopup* _addComponentPopup = nullptr;
+		std::unordered_map<std::wstring, bool> _collapsedPanels;	// by panel title
 		HexEngine::Dialog* _prefabOverridesDialog = nullptr;
 		HexEngine::ScrollView* _prefabOverridesScroll = nullptr;
 		std::vector<PrefabOverrideRow> _prefabOverrideRows;

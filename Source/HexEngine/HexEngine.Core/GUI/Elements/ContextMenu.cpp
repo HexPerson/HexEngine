@@ -2,6 +2,8 @@
 #include "ContextMenu.hpp"
 #include "../GuiRenderer.hpp"
 #include "../UIManager.hpp"
+#include "UiDraw.hpp"
+#include <algorithm>
 
 namespace HexEngine
 {
@@ -35,6 +37,35 @@ namespace HexEngine
 		}
 	}
 
+	namespace
+	{
+		constexpr int32_t kRowHeight = 22;
+		constexpr int32_t kDividerHeight = 9;
+		constexpr int32_t kPanelPadY = 4;
+		constexpr int32_t kTextPadX = 10;
+		constexpr int32_t kShortcutGap = 24;
+		constexpr int32_t kSubmenuArrowSpace = 16;
+		constexpr int32_t kMinWidth = 120;
+		constexpr auto kFont = Style::FontSize::Tiny;
+
+		bool IsDivider(const ContextItem* item)
+		{
+			return item->name == L"-";
+		}
+
+		int32_t ItemHeight(const ContextItem* item)
+		{
+			return IsDivider(item) ? kDividerHeight : kRowHeight;
+		}
+
+		void SplitShortcut(const std::wstring& name, std::wstring& label, std::wstring& shortcut)
+		{
+			const size_t tab = name.find(L'\t');
+			label = tab == std::wstring::npos ? name : name.substr(0, tab);
+			shortcut = tab == std::wstring::npos ? L"" : name.substr(tab + 1);
+		}
+	}
+
 	void ContextMenu::AddItem(ContextItem* item, ContextRoot* parent)
 	{
 		ContextRoot* root = parent ? parent : _root;
@@ -42,22 +73,59 @@ namespace HexEngine
 		if (root)
 		{
 			root->items.push_back(item);
-
-			int32_t width, height;
-			g_pEnv->GetUIManager().GetRenderer()->_style.font->MeasureText((int32_t)Style::FontSize::Tiny, item->name, width, height);
-
-			width += 8; // padding
-
-			if (width > root->largestWidth)
-				root->largestWidth = width;
-
 			item->root = root;
+
+			if (IsDivider(item))
+				return;
+
+			auto* font = g_pEnv->GetUIManager().GetRenderer()->_style.font.get();
+			std::wstring label, shortcut;
+			SplitShortcut(item->name, label, shortcut);
+
+			int32_t width = 0, height = 0;
+			font->MeasureText((int32_t)kFont, label, width, height);
+			int32_t total = kTextPadX + width + kTextPadX;
+			if (!shortcut.empty())
+			{
+				int32_t shortcutW = 0;
+				font->MeasureText((int32_t)kFont, shortcut, shortcutW, height);
+				total += kShortcutGap + shortcutW;
+			}
+
+			if (total > root->largestWidth)
+				root->largestWidth = total;
 		}
+	}
+
+	int32_t ContextMenu::GetRootWidth(const ContextRoot* root) const
+	{
+		int32_t width = std::max(kMinWidth, root->largestWidth);
+		for (const auto* item : root->items)
+		{
+			if (item->submenu != nullptr)
+			{
+				width += kSubmenuArrowSpace;
+				break;
+			}
+		}
+
+		// A drop-down sizes its menu to the value box (DropDown::Render).
+		if (root == _root && _size.x > width)
+			width = _size.x;
+		return width;
+	}
+
+	int32_t ContextMenu::GetRootHeight(const ContextRoot* root)
+	{
+		int32_t height = kPanelPadY * 2;
+		for (const auto* item : root->items)
+			height += ItemHeight(item);
+		return height;
 	}
 
 	Point ContextMenu::GetContextSize()
 	{
-		return Point(_root->largestWidth, (int32_t)_root->items.size() * ((int32_t)Style::FontSize::Tiny + 4));
+		return Point(GetRootWidth(_root), GetRootHeight(_root));
 	}
 
 	void ContextMenu::AddItems(const std::vector<ContextItem*>& items, ContextRoot* parent)
@@ -71,10 +139,7 @@ namespace HexEngine
 	ContextRoot* ContextMenu::CreateSubMenu(ContextItem* root)
 	{
 		if (root->submenu == nullptr)
-		{
 			root->submenu = new ContextRoot;
-			root->root->largestWidth += (uint8_t)Style::FontSize::Tiny; // add on size for the arrow icon
-		}
 
 		return root->submenu;
 	}
@@ -83,51 +148,71 @@ namespace HexEngine
 	{
 		auto pos = GetAbsolutePosition();
 
-		/*if (_size.x == -1)
-			_size.x = _root->largestWidth;
-
-		if (_size.y == -1)
-			_size.y = (int32_t)_items.size() * ((int32_t)Style::FontSize::Tiny + 4);*/
-
-		
-
 		_hovering = nullptr;
+		_mouseOverPanel = false;
 
 		RenderRoot(_root, renderer, pos.x, pos.y);
 	}
 
 	void ContextMenu::RenderRoot(ContextRoot* root, GuiRenderer* renderer, int32_t x, int32_t y)
 	{
-		int32_t height = (int32_t)root->items.size() * ((int32_t)Style::FontSize::Tiny + 4);
+		const int32_t width = GetRootWidth(root);
+		const int32_t height = GetRootHeight(root);
 
-		// frame and background
-		renderer->FillQuad(x, y, root->largestWidth, height, renderer->_style.context_back);
-		renderer->Frame(x, y, root->largestWidth, height, 1, Palette::Void);
+		if (IsMouseOver(x, y, width, height))
+			_mouseOverPanel = true;
+
+		UiDraw::FloatingPanel(renderer, x, y, width, height, renderer->_style.context_back);
+
+		auto* font = renderer->_style.font.get();
+		int32_t rowY = y + kPanelPadY;
 
 		for (auto& item : root->items)
 		{
-			if (IsMouseOver(x, y, root->largestWidth, ((int32_t)Style::FontSize::Tiny + 4)))
+			const int32_t itemH = ItemHeight(item);
+
+			if (IsDivider(item))
+			{
+				renderer->FillQuad(x + kTextPadX, rowY + itemH / 2, width - kTextPadX * 2, 1, Palette::Line);
+				rowY += itemH;
+				continue;
+			}
+
+			const bool hovered = IsMouseOver(x + 1, rowY, width - 2, itemH);
+			const bool submenuOpen = item->submenu != nullptr && item->submenu->open;
+			if (hovered)
 			{
 				_didInitialHover = true;
 				_hovering = item;
-				renderer->FillQuad(x, y, root->largestWidth - 1, (int32_t)Style::FontSize::Tiny + 4, renderer->_style.context_highlight);
-
-				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, x + 2, y + ((int32_t)Style::FontSize::Tiny + 4) / 2, Palette::TextOnAccent, FontAlign::CentreUD, item->name);
 			}
-			else
-				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, x + 2, y + ((int32_t)Style::FontSize::Tiny + 4) / 2, renderer->_style.text_regular, FontAlign::CentreUD, item->name);
+
+			UiDraw::RowHighlight(renderer, x + 1, rowY, width - 2, itemH, hovered, submenuOpen && !hovered);
+
+			std::wstring label, shortcut;
+			SplitShortcut(item->name, label, shortcut);
+
+			const int32_t textY = rowY + itemH / 2;
+			renderer->PrintText(font, (uint8_t)kFont, x + kTextPadX, textY,
+				hovered ? Palette::TextBright : renderer->_style.text_regular, FontAlign::CentreUD, label);
+
+			if (!shortcut.empty())
+			{
+				const int32_t shortcutRight = x + width - kTextPadX - (item->submenu != nullptr ? kSubmenuArrowSpace : 0);
+				renderer->PrintText(font, (uint8_t)kFont, shortcutRight, textY, Palette::TextFaint, FontAlign::Right | FontAlign::CentreUD, shortcut);
+			}
 
 			if (item->submenu != nullptr)
 			{
-				renderer->FillTexturedQuad(_triangle.get(), x + root->largestWidth - (uint8_t)Style::FontSize::Tiny, y, (uint8_t)Style::FontSize::Tiny, (uint8_t)Style::FontSize::Tiny, Palette::TextMuted/*, -90.0f*/);
+				UiDraw::Chevron(renderer, x + width - kTextPadX - 2, textY, 6, false, hovered || submenuOpen ? Palette::TextBright : Palette::TextMuted);
 
-				if (item->submenu->open)
+				if (submenuOpen)
 				{
-					RenderRoot(item->submenu, renderer, x + root->largestWidth, y);
+					// Line the submenu's first row up with this one.
+					RenderRoot(item->submenu, renderer, x + width - 2, rowY - kPanelPadY);
 				}
 			}
 
-			y += ((int32_t)Style::FontSize::Tiny + 4);
+			rowY += itemH;
 		}
 	}
 
@@ -157,12 +242,19 @@ namespace HexEngine
 		}
 		else if (_hovering == nullptr)
 		{
-			if (_didInitialHover == true)
+			// Close once the mouse has been on the menu and leaves it (padding
+			// and dividers count as "on" it), or on a click elsewhere.
+			const bool clickedOutside = event == InputEvent::MouseDown && !_mouseOverPanel;
+			if ((_didInitialHover && !_mouseOverPanel) || (clickedOutside && _didInitialHover))
 			{
 				Disable();
 				_didInitialHover = false;
 				return false;
 			}
+
+			// A click on the menu's padding or a divider does nothing, but is ours.
+			if (event == InputEvent::MouseDown && _mouseOverPanel)
+				return true;
 		}
 
 		return false;

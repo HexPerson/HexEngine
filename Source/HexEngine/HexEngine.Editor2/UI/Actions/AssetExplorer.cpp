@@ -3,6 +3,7 @@
 #include "../EditorUI.hpp"
 #include "../AnimationEditor/AnimationEditor.hpp"
 #include <HexEngine.Core\GUI\Elements\MaterialGraphDialog.hpp>
+#include <HexEngine.Core\GUI\Elements\UiDraw.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
@@ -18,6 +19,34 @@ namespace HexEditor
 		constexpr int32_t IconSpacing = 20;
 		constexpr int32_t IconPadding = 10;
 		constexpr int32_t IconRowStep = IconSize + 30;
+		constexpr int32_t TileInset = 4;			// card margin around the icon
+		constexpr int32_t TileLabelHeight = 22;	// card area under the icon for the name
+		constexpr auto TileFont = HexEngine::Style::FontSize::Tiny;
+
+		// Thin colour strip under the thumbnail saying what kind of asset it is.
+		math::Color AssetTypeColour(const fs::path& path, bool& hasColour)
+		{
+			std::wstring ext = path.extension().wstring();
+			std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return (wchar_t)std::towlower(c); });
+
+			hasColour = true;
+			if (ext == L".hmat")
+				return HexEngine::Palette::Accent;
+			if (ext == L".hmesh" || ext == L".fbx" || ext == L".obj" || ext == L".gltf" || ext == L".glb")
+				return HexEngine::Palette::AxisZ;
+			if (ext == L".png" || ext == L".dds" || ext == L".jpg" || ext == L".jpeg" || ext == L".tga" || ext == L".hdr")
+				return HexEngine::Palette::Warning;
+			if (ext == L".hprefab")
+				return HexEngine::Palette::Success;
+			if (ext == L".hscene")
+				return HexEngine::Palette::Orange;
+			if (ext == L".wav" || ext == L".ogg" || ext == L".mp3")
+				return HexEngine::Palette::Danger;
+			if (ext == L".lua")
+				return HexEngine::Palette::AxisY;
+			hasColour = false;
+			return HexEngine::Palette::TextMuted;
+		}
 
 		bool IsWithin(const HexEngine::Point& absolutePos, const HexEngine::Point& size, int32_t x, int32_t y)
 		{
@@ -2057,10 +2086,25 @@ namespace HexEditor
 				if (visible)
 				{
 					const bool isMouseHover = !_draggingAsset && IsMouseOver(x, y, IconSize, IconSize);
+
+					// Card: selected = teal with a cyan edge, hovered = faint lift.
+					const int32_t cardX = x - TileInset;
+					const int32_t cardY = y - TileInset;
+					const int32_t cardW = IconSize + TileInset * 2;
+					const int32_t cardH = IconSize + TileInset + TileLabelHeight;
+					if (asset.selected)
+					{
+						renderer->FillQuad(cardX, cardY, cardW, cardH, HexEngine::Palette::Selection);
+						renderer->Frame(cardX, cardY, cardW, cardH, 1, HexEngine::Palette::AccentFrame);
+					}
+					else if (isMouseHover)
+					{
+						renderer->FillQuad(cardX, cardY, cardW, cardH, HexEngine::Palette::WithAlpha(HexEngine::Palette::TextPrimary, 0.07f));
+					}
+
 					if (isMouseHover || asset.selected)
 					{
 						hovering = true;
-						renderer->FillQuad(x - 3, y - 3, IconSize + 6, IconSize + 20, HexEngine::Palette::Selection);
 
 						if (isMouseHover)
 						{
@@ -2101,6 +2145,11 @@ namespace HexEditor
 						renderer->FillTexturedQuad(asset.generatedIcon ? asset.generatedIcon : asset.icon, x, y, IconSize, IconSize, math::Color(1, 1, 1, 1));
 					}
 
+					bool hasTypeColour = false;
+					const math::Color typeColour = AssetTypeColour(asset.path, hasTypeColour);
+					if (hasTypeColour)
+						renderer->FillQuad(x, y + IconSize - 3, IconSize, 3, typeColour);
+
 					if (asset.assetNameFull.empty())
 					{
 						asset.assetNameFull = asset.path.filename().wstring();
@@ -2117,16 +2166,20 @@ namespace HexEditor
 					{
 						if (asset.assetNameShort.empty())
 						{
-							while (!assetNameToDisplay.empty())
+							// Trim to the tile width, marking the cut with "...".
+							int32_t width = 0;
+							int32_t height = 0;
+							renderer->_style.font->MeasureText((int32_t)TileFont, assetNameToDisplay, width, height);
+							if (width >= IconSize)
 							{
-								int32_t width = 0;
-								int32_t height = 0;
-								renderer->_style.font->MeasureText((int32_t)HexEngine::Style::FontSize::Titchy, assetNameToDisplay, width, height);
-
-								if (width < IconSize)
-									break;
-
-								assetNameToDisplay.pop_back();
+								while (!assetNameToDisplay.empty())
+								{
+									assetNameToDisplay.pop_back();
+									renderer->_style.font->MeasureText((int32_t)TileFont, assetNameToDisplay + L"...", width, height);
+									if (width < IconSize)
+										break;
+								}
+								assetNameToDisplay += L"...";
 							}
 
 							asset.assetNameShort = assetNameToDisplay;
@@ -2135,17 +2188,17 @@ namespace HexEditor
 						assetNameToDisplay = asset.assetNameShort;
 						renderer->PrintText(
 							renderer->_style.font.get(),
-							(uint8_t)HexEngine::Style::FontSize::Titchy,
+							(uint8_t)TileFont,
 							x + IconSize / 2,
-							y + IconSize + 2,
-							hovering ? renderer->_style.text_highlight : renderer->_style.text_regular,
+							y + IconSize + 3,
+							asset.selected ? HexEngine::Palette::TextBright : renderer->_style.text_regular,
 							HexEngine::FontAlign::CentreLR,
 							assetNameToDisplay);
 					}
 					else
 					{
 						hoverX = x + IconSize / 2;
-						hoverY = y + IconSize + 2;
+						hoverY = y + IconSize + 3;
 						fullNameToDraw = assetNameToDisplay;
 					}
 				}
@@ -2158,14 +2211,26 @@ namespace HexEditor
 				}
 			}
 
+			// Empty state: say so instead of showing a blank panel.
+			if (_assetsInView.empty())
+			{
+				const int32_t cx = pos.x + _size.x / 2;
+				const int32_t cy = pos.y + std::min(_size.y / 2, 90);
+				renderer->PrintText(renderer->_style.font.get(), (uint8_t)HexEngine::Style::FontSize::Small, cx, cy - 10,
+					HexEngine::Palette::TextMuted, HexEngine::FontAlign::CentreLR | HexEngine::FontAlign::CentreUD, L"This folder is empty");
+				renderer->PrintText(renderer->_style.font.get(), (uint8_t)HexEngine::Style::FontSize::Tiny, cx, cy + 12,
+					HexEngine::Palette::TextFaint, HexEngine::FontAlign::CentreLR | HexEngine::FontAlign::CentreUD, L"Drop files here to import them");
+			}
+
 			if (!fullNameToDraw.empty())
 			{
 				int32_t width = 0;
 				int32_t height = 0;
-				renderer->_style.font->MeasureText((int32_t)HexEngine::Style::FontSize::Titchy, fullNameToDraw, width, height);
+				renderer->_style.font->MeasureText((int32_t)TileFont, fullNameToDraw, width, height);
 
-				renderer->FillQuad(hoverX - ((width / 2) + 3), hoverY - 1, width + 6, height + 4, HexEngine::Palette::Surface4);
-				renderer->PrintText(renderer->_style.font.get(), (uint8_t)HexEngine::Style::FontSize::Titchy, hoverX, hoverY, renderer->_style.text_highlight, HexEngine::FontAlign::CentreLR, fullNameToDraw);
+				// Full name in a small floating label over the tile.
+				HexEngine::UiDraw::FloatingPanel(renderer, hoverX - ((width / 2) + 6), hoverY - 2, width + 12, height + 6, HexEngine::Palette::Surface4);
+				renderer->PrintText(renderer->_style.font.get(), (uint8_t)TileFont, hoverX, hoverY, HexEngine::Palette::TextBright, HexEngine::FontAlign::CentreLR, fullNameToDraw);
 			}
 
 			if (_isMarqueeSelecting)
@@ -2194,10 +2259,14 @@ namespace HexEditor
 		{
 			if (_hoveredAsset->icon || _hoveredAsset->generatedIcon)
 			{
+				// Large preview, framed like the other floating panels.
+				const int32_t previewX = g_pUIManager->GetSceneView()->GetAbsolutePosition().x;
+				const int32_t previewY = GetAbsolutePosition().y - 256;
+				HexEngine::UiDraw::FloatingPanel(renderer, previewX - 4, previewY - 4, 264, 264, HexEngine::Palette::Surface1);
 				renderer->FillTexturedQuad(
 					_hoveredAsset->generatedIcon ? _hoveredAsset->generatedIcon : _hoveredAsset->icon,
-					g_pUIManager->GetSceneView()->GetAbsolutePosition().x,
-					GetAbsolutePosition().y - 256,
+					previewX,
+					previewY,
 					256,
 					256,
 					math::Color(1, 1, 1, 1));
@@ -2218,7 +2287,7 @@ namespace HexEditor
 
 			renderer->PrintText(
 				renderer->_style.font.get(),
-				(uint8_t)HexEngine::Style::FontSize::Titchy,
+				(uint8_t)TileFont,
 				mx + IconSize / 2,
 				my + IconSize + 2,
 				renderer->_style.text_highlight,

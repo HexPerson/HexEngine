@@ -8,6 +8,7 @@
 #include "../../Input/CommandManager.hpp"
 #include "../../Input/Console.hpp"
 #include "../UIManager.hpp"
+#include "UiDraw.hpp"
 
 namespace HexEngine
 {
@@ -109,7 +110,6 @@ namespace HexEngine
 			{
 				if (IsMouseOver(highlightPos, highlightSize))
 				{
-					renderer->FillQuad(highlightPos.x, highlightPos.y, highlightSize.x, highlightSize.y, renderer->_style.listbox_highlight);
 					_hoveredItem = item;
 					if (_draggedItem != nullptr && item != _draggedItem)
 					{
@@ -254,6 +254,15 @@ namespace HexEngine
 			}
 		}
 
+		if (event == InputEvent::MouseDoubleClick && data->MouseDown.button == VK_LBUTTON &&
+			IsMouseOver(true) && _hoveredItem != nullptr && _hoveredItem->_child != nullptr)
+		{
+			_hoveredItem->_isOpen = !_hoveredItem->_isOpen;
+			SetManualContentHeight(std::max(_size.y, CountVisibleRows(_items) * TreeListLineHeight));
+			_canvas.Redraw();
+			return true;
+		}
+
 		if (event == InputEvent::MouseDown)
 		{
 			if (IsMouseOver(true))
@@ -291,7 +300,18 @@ namespace HexEngine
 				if (isMouseOver && !hadDraggedItem && _hoveredItem != nullptr)
 				{
 					SetSelectedItem(_hoveredItem, false);
-					_hoveredItem->_isOpen = !_hoveredItem->_isOpen;
+
+					// Only the chevron expands / collapses (double-click does too),
+					// so selecting a parent doesn't fold its children away.
+					if (_hoveredItem->_child != nullptr)
+					{
+						int32_t depth = 0;
+						for (ListNode* p = _hoveredItem->_parent; p != nullptr; p = p->_parent)
+							++depth;
+						const int32_t chevronX = GetAbsolutePosition().x + depth * TreeListIndent;
+						if (data->MouseUp.xpos >= chevronX && data->MouseUp.xpos < chevronX + TreeListChevronWidth)
+							_hoveredItem->_isOpen = !_hoveredItem->_isOpen;
+					}
 					_hoveredItem->OnClick(VK_LBUTTON, data->MouseUp.xpos, data->MouseUp.ypos);
 
 					SetManualContentHeight(std::max(_size.y, CountVisibleRows(_items) * TreeListLineHeight));
@@ -823,11 +843,19 @@ namespace HexEngine
 			{
 				if (item->_isOpen)
 				{
-					position.x += 20;
+					const int32_t guideX = position.x + TreeListChevronWidth / 2;
+					const int32_t guideTop = position.y;
+
+					position.x += TreeListIndent;
 
 					RenderItems(renderer, position, absolutePos, item->_items, c);
 
-					position.x -= 20;
+					position.x -= TreeListIndent;
+
+					// Nesting guide under the open parent's chevron, down to its last child row.
+					const int32_t guideBottom = position.y - TreeListLineHeight / 2;
+					if (guideBottom > guideTop)
+						renderer->FillQuad(guideX, guideTop, 1, guideBottom - guideTop, Palette::WithAlpha(Palette::Line, 0.9f));
 				}
 
 				
@@ -848,21 +876,14 @@ namespace HexEngine
 		if (position.y > absolutePos.y + _size.y)
 			return false;
 
-		if (_selectedItem == item || _multiSelection.count(item) > 0)
-		{
-			const int32_t indent = position.x - absolutePos.x;
-			Point highlightPos(position.x, position.y);
-			Point highlightSize(_size.x - indent - 10, item->GetHeight());
-			renderer->FillQuad(highlightPos.x, highlightPos.y, highlightSize.x, highlightSize.y, Palette::AccentSoft);
-			renderer->Frame(highlightPos.x, highlightPos.y, highlightSize.x, highlightSize.y, 1, Palette::AccentFrame);
-		}
-		else if (_hoveredItem == item)
-		{
-			Point highlightPos(position.x, position.y);
-			Point highlightSize(_size.x, item->GetHeight());
-
-			renderer->FillQuad(highlightPos.x, highlightPos.y, highlightSize.x, highlightSize.y, renderer->_style.listbox_highlight);
-		}
+		// Full-width row states: selected = teal + cyan edge, hovered = faint
+		// lift, drop target while dragging = cyan outline.
+		const bool selected = _selectedItem == item || _multiSelection.count(item) > 0;
+		const bool hovered = _hoveredItem == item && _draggedItem == nullptr;
+		const int32_t rowW = _size.x - 10;	// leave the scrollbar gutter clear
+		UiDraw::RowHighlight(renderer, absolutePos.x, position.y, rowW, item->GetHeight(), selected, hovered);
+		if (_draggedItem != nullptr && _dragTarget == item && item != _draggedItem)
+			renderer->Frame(absolutePos.x, position.y, rowW, item->GetHeight(), 1, Palette::AccentFrame);
 
 		item->Render(renderer, position, Point(_size.x, TreeListLineHeight));
 
