@@ -1,133 +1,233 @@
-[![CI Status](https://github.com/HexPerson/HexEngine/actions/workflows/windows-modern-build.yml/badge.svg)](https://github.com/HexPerson/HexEngine/actions/workflows/windows-modern-build.yml)   
+[![CI Status](https://github.com/HexPerson/HexEngine/actions/workflows/windows-modern-build.yml/badge.svg)](https://github.com/HexPerson/HexEngine/actions/workflows/windows-modern-build.yml)
 
 # HexEngine
-HexEngine is a modern, modular 3D game engine written in C++ with a focus on performance, flexibility, and rapid iteration.
 
-Built around an ECS architecture, Hex Engine provides a complete game development stack including a real-time 3D editor, physically-based rendering (PBR), HDR and post-processing, cross-platform shader compilation, physics, audio, and a fully extensible plugin system.
+HexEngine is a C++ 3D game engine for Windows, built around an entity-component system, a plugin architecture and a real-time editor. It is developed in tandem with a full open-world city game, so most of its systems have been built for, and exercised by, a large and busy scene: hundreds of NPCs on daily routines, traffic, public transport, dynamic weather and day/night lighting.
 
-Designed for developers who want low-level control without sacrificing workflow, Hex Engine delivers the power of native C++ with the usability of modern game engines.
+The engine is pre-1.0 and under active development. Direct3D 11 is the production renderer; Direct3D 12 is in progress.
 
-# Features
-- ⚙️ **Modern C++ Engine Core**
-  - High-performance design
-  - Modular architecture with clean separation of systems
-  - Hot-reloadable C++ game code
+---
 
-- 🧩 **ECS Architecture**
-  - Scalable entity-component-system design
-  - Flexible and extensible gameplay logic
+## At a glance
 
-- 🎮 **3D Editor**
-  - Real-time scene editing
-  - Asset management and workflow tools
-  - Automatic and manual mesh combining for optimised rendering
-  - Undo/redo stack
-  - HLOD generation
+| Area | What's there |
+| --- | --- |
+| **Core** | ECS with reflected component fields, prefabs with instance sync, scene save/load, game-state save system (diffs over the authored scene), fixed-step simulation with transform interpolation, cvars and console commands, profiler |
+| **Rendering** | Deferred PBR, HDR, DDGI global illumination on a compute ray tracer, clustered lighting, physical sky and volumetrics, TAA / FSR 2 / DLSS |
+| **Editor** | Scene view, inspector, asset explorer, node-based material editor, animation editor, terrain, navmesh and city tools, undo/redo, HLOD generation |
+| **Gameplay** | PhysX physics, character controllers, ragdolls, drivable vehicles, skeletal animation with retargeting, Recast navigation, Lua scripting, hot-reloadable C++ game code |
+| **Audio** | 3D sound with room-size reverb, streamed music, ambient soundscapes |
+| **Tooling** | Asset packer, shader compiler, project launcher, MCP bridge for AI agents, unit tests, tag-driven release pipeline (installer + SDK) |
 
-- 🎨 **Rendering Pipeline**
-  - Physically Based Rendering (PBR)
-  - HDR rendering
-  - Post-processing effects
-  - Cross-platform shader compilation
-  - HBAO
-  - Nvidia real-time denoiser
-  - Screen-space reflections
-  - HLOD system with asynchronous streaming
-  - Realtime global illumination
-  - Realtime volumetric clouds
-  - Realtime volumetric light sources
+---
 
-- 📦 **Asset System**
-  - Asset packaging and dependency management
-  - Efficient build pipeline
+## Features
 
-- 🔌 **Plugin System**
-  - Fully extensible engine architecture
-  - Create and integrate custom modules
+### Rendering
 
-- 🔊 **Audio System**
-  - Integrated audio playback and control
+- **Pipeline:** deferred PBR with a forward pass for transparents and glass, and HDR throughout.
+- **Shadows:** shadow atlas for local lights, cascaded sun shadows and contact shadows.
+- **Global illumination: DDGI**
+  - Probe-based diffuse GI traced by an engine-side compute ray tracer.
+  - Per-mesh BLAS, plus a TLAS refit every frame.
+  - Half-resolution screen-space GI detail and ray-traced AO for the probe term.
+  - Runs on Direct3D 11 with no hardware ray tracing required.
+- **Lighting:** clustered lighting for point, spot and area lights (tube and rectangle), lights measured in lumens, and emissive materials that light the scene through GI.
+- **Reflections:** screen-space reflections with a GI fallback, and box-projected reflection probes.
+- **Sky and atmosphere**
+  - Physical atmosphere (LUT-based, with aerial perspective).
+  - Procedural volumetric clouds.
+  - Froxel volumetric fog lit by the sun and local lights.
+  - Height fog.
+- **Post-processing:** auto-exposure, bloom, motion blur, depth of field, lens flare, colour grading LUTs, film grain and chromatic aberration.
+- **Anti-aliasing and upscaling:** TAA, AMD FSR 2.2 (a custom D3D11 backend) and NVIDIA DLSS via Streamline.
+- **Denoising and AO:** NVIDIA NRD and Intel Open Image Denoise denoiser providers, and HBAO+.
+- **Materials:** node-based material graphs, compiled to HLSL and cached.
+- **Culling and LOD:** GPU occlusion culling (Hi-Z), PVS culling, and an HLOD generator with runtime swapping.
+- **World rendering**
+  - GPU skinning.
+  - GPU particles.
+  - Decals.
+  - Ocean with a wave model and caustics.
+  - Rain wetness and puddles.
+  - Snow cover and footprints.
+- **Debugging:** GPU timings (`r_gpuTimings`) and debug views for GI, ray tracing and lighting.
 
-- 🧱 **Physics Engine**
-  - Real-time simulation and collision handling
+### Editor
 
-- 🎮 **Input System**
-  - Unified input handling across platforms
+- **Scene editing:** transform gizmos and an undo/redo stack.
+- **Inspector:** aligned property rows and a searchable Add Component menu.
+- **Asset explorer:** thumbnails generated by an offscreen icon scene, plus model import through Assimp.
+- **Material editor:** node based, with live preview.
+- **Animation editor:** clips, keys, animation events (footsteps and similar) and retargeting from Mixamo-style rigs.
+- **Prefabs:** a prefab stage, plus change propagation to instances (ask, always or never).
+- **World tools:** voxel and heightmap terrain sculpting, navmesh building and city simulation authoring (roads, lanes, kerbs, signals).
+- **Hot reload:** game C++ rebuilds and reloads without restarting the editor, and shaders reload when their source changes.
+- **Play-in-editor:** stopping play restores the scene to its pre-play state.
 
-# Prerequesites
-You'll need:
+### Gameplay systems
 
-- Python
-- CMake
-- Visual Studio 2022
+- **Physics:** PhysX rigid bodies, joints (hinge, D6), character controllers that can ride moving platforms, and physics-driven ragdolls.
+- **Vehicles:** force-based drivable vehicles, from bicycles to vans, with vehicle audio and gamepad rumble.
+- **Animation:** CPU or GPU skinned animation, blending, retargeting and event tracks.
+- **Navigation:** Recast/Detour navmesh, nav links, blocking volumes and pathfinding.
+- **City simulation plugin**
+  - NPC daily routines: residences, workplaces, seating and parking.
+  - Lane-based traffic with signals.
+  - Buses and trains that the player and NPCs can ride.
+  - Building lights and ambient soundscapes.
+- **Weather plugin:** per-preset sky moods, rain, snow, lightning, wind and weather zones.
+- **Input:** keyboard and mouse, XInput gamepad mapped onto the same key bindings, and a key remapping layer for rebinding UI.
+- **Scripting:** Lua 5.5 (via sol2) attached through `ScriptComponent`. Scripts hot-reload while playing. See [docs/Scripting.md](docs/Scripting.md).
+- **Networking:** a host-authoritative replication layer on Valve's GameNetworkingSockets. It is an early foundation, not yet battle-tested.
+- **Steam:** an optional Steamworks plugin.
 
-# Building
-Canonical path (recommended):
+### Audio
 
-1. `cmake --preset vs2022-x64-debug`
-2. `cmake --build --preset minimal-bootstrap-debug`
-3. `cmake --build --preset sln-build-debug-modern`
+- **Playback:** DirectXTK audio with positional 3D sources, listeners and 2D voices.
+- **Reverb:** environmental reverb driven by a room-size probe.
+- **Music:** streamed music playback (Media Foundation).
+- **Ambience:** ambient zones and emitters.
 
-Current required dependency set bootstrapped by the modern path:
-`directxtk`, `freetype`, `directxtex`, `brotli`, `nlohmann-json`, `retpack2d`, `physx`, `shaderconductor`, `streamline`.
+---
 
-> **Note on `nlohmann-json`:** this dependency is [nlohmann/json](https://github.com/nlohmann/json), *not* Tencent RapidJSON. For backwards compatibility with existing `.vcxproj` include paths it is still cloned under `ThirdParty/rapidjson`, and bootstrap stages the full `Include/nlohmann/` header tree (`json.hpp` pulls in `adl_serializer.hpp`, `json_fwd.hpp`, etc.).
+## Repository layout
 
-vcpkg (manifest mode, recommended for CMake-managed dependencies):
-1. Install vcpkg and set `VCPKG_ROOT`.
-2. `cmake --preset vs2022-x64-debug-vcpkg`
-3. `cmake --build --preset vcpkg-status-debug`
+```
+Source/HexEngine/
+  HexEngine.Core/            Engine core DLL: ECS, scene, renderer, audio, input, GUI, physics/scripting/network interfaces
+  HexEngine.Editor2/         The editor
+  HexEngine.Launcher/        Game/editor launcher
+  HexEngine.AssetPacker/     Builds .pkg asset packages
+  HexEngine.ShaderCompiler/  Offline shader compiler (DXC)
+  HexEngine.Shaders/         Engine shader sources
+  HexEngine.SampleGame/      Minimal example game
+  HexEngine.Tests/           Unit tests
+  Plugins/                   Renderer backends and optional systems (see below)
+  Tools/HexEngine.McpServer/ MCP server for AI tooling
+Content/EngineData/          Engine data (binary assets in Git LFS)
+docs/                        Design notes and guides
+installer/, scripts/release/ Installer, SDK packaging and release scripts
+tools/deps/                  Dependency bootstrap
+```
 
-Release lane:
+### Plugins
 
-1. `cmake --preset vs2022-x64-release`
-2. `cmake --build --preset minimal-bootstrap-release`
-3. `cmake --build --preset sln-build-release-modern`
+| Plugin | Purpose |
+| --- | --- |
+| `D3D11Plugin` | Direct3D 11 renderer backend (production) |
+| `D3D12Plugin` | Direct3D 12 backend (in progress, not at parity) |
+| `PhysXPlugin` | Physics |
+| `RecastNavigationPlugin` | Navmesh generation and pathfinding |
+| `AssimpPlugin` | Model import |
+| `FreeTypePlugin` | Font rendering |
+| `BrotliPlugin` | Asset compression |
+| `ScriptingPlugin` | Lua scripting |
+| `FSRPlugin` / `StreamlinePlugin` | FSR 2.2 / DLSS upscaling |
+| `NRDPlugin` / `OIDNPlugin` / `HBAOPlusPlugin` | Denoising and ambient occlusion |
+| `WeatherPlugin` | Weather, clouds and precipitation |
+| `VolumetricTerrainPlugin` | Voxel terrain and its editor tool |
+| `CitySimulationPlugin` | NPC routines, traffic, transit and ambience |
+| `GameNetworkingSocketsPlugin` | Network transport |
+| `SteamworksPlugin` | Steam integration (optional) |
+| `EditorBridgePlugin` | Editor-only bridge for the MCP server |
+| `EditorUIPlugin` / `SamplePlugin` | Editor UI extension and plugin example |
 
-Convenience wrapper:
-- `Setup.bat` (calls the canonical CMake debug flow)
+---
 
-For full migration-aware orchestration details, see [BUILDING.md](BUILDING.md).
-Dependency updates are explicit (`python tools/deps/bootstrap.py --update bootstrap-minimal --configs Debug,Release`), not automatic.
+## Building
+
+### Prerequisites
+
+- **Operating system:** Windows 10/11 x64.
+- **Visual Studio 2022** with the *Desktop development with C++* workload.
+- **CMake** and **Python 3**.
+- **Git with Git LFS.** The engine data is stored in LFS.
+- **vcpkg** with `VCPKG_ROOT` set. It is used for DXC, Lua/sol2, GameNetworkingSockets and other manifest dependencies.
+
+### Debug
+
+```
+cmake --preset vs2022-x64-debug
+cmake --build --preset minimal-bootstrap-debug
+cmake --build --preset sln-build-debug-modern
+```
+
+`Setup.bat` runs the same three steps.
+
+### Release
+
+```
+cmake --preset vs2022-x64-release
+cmake --build --preset minimal-bootstrap-release
+cmake --build --preset sln-build-release-modern
+```
+
+### Notes
+
+- The `-modern` presets build `HexEngine-modern.slnf`, the curated solution filter that CI uses.
+- Dependency updates are explicit, not automatic:
+  `python tools/deps/bootstrap.py --update bootstrap-minimal --configs Debug,Release`.
+- For the full dependency set, vcpkg presets, probes and troubleshooting, see [BUILDING.md](BUILDING.md).
+- **Keep the editor and game builds the same configuration.** A Release editor needs a Release-built game DLL. After changing a Core header, rebuild every module, including the game DLL.
+
+---
+
+## Releases
+
+Releases are driven by tags. Pushing a `vX.Y.Z` tag starts the release workflow on GitHub. The workflow:
+
+- builds and tests the engine;
+- stamps the version into every binary;
+- packages a portable ZIP, an Inno Setup installer and an SDK for game projects.
+
+See [docs/RELEASING.md](docs/RELEASING.md).
+
+---
 
 ## AI / MCP integration
 
-HexEngine can be inspected by AI clients over the Model Context Protocol via a
-standalone `HexEngine.McpServer.exe` backed by an editor-only, read-only live
-bridge plugin. The MCP protocol is never compiled into the engine or shipped
-game. See [docs/MCP.md](docs/MCP.md) for the architecture, tools, security model,
-and how to run it.
+`HexEngine.McpServer.exe` exposes the running editor to AI clients over the Model Context Protocol. It works through an editor-only bridge plugin, and the MCP protocol is never compiled into the engine or a shipped game.
 
-# Why HexEngine?
-HexEngine is built for developers who want:
+**Read tools** inspect projects, scenes, entities, components, logs and render state.
 
-- Full control over their engine and architecture
-- High performance without engine bloat
-- A modern ECS-based workflow
-- A modular system that scales with complexity
+**Write tools** create and edit entities, materials and prefabs, set the environment, capture frames, build and hot-reload game code, and play-test. They are off unless `HEXENGINE_EDITOR_BRIDGE_WRITE=1` is set.
 
-Unlike larger engines, HexEngine is designed to stay lightweight, transparent, and developer-focused.
+See [docs/MCP.md](docs/MCP.md) for the architecture and security model, and [docs/MCP-agent-playbook.md](docs/MCP-agent-playbook.md) for the agent workflow.
 
-# Roadmap
-- [ ] Improve editor UX and tooling
-- [ ] Visual material editor
-- [ ] Animation system
-- [ ] Networking / multiplayer support
-- [ ] Expanded documentation and tutorials
-- [ ] Plugin marketplace
-- [ ] Sample projects
-- [ ] Automated build process
+---
 
-# Contributing
-Contributions are welcome!
+## Documentation
 
-- Check out open issues
-- Submit pull requests
-- Suggest features or improvements
+- [BUILDING.md](BUILDING.md): build and dependency details
+- [docs/Scripting.md](docs/Scripting.md): Lua scripting API
+- [docs/MCP.md](docs/MCP.md), [docs/MCP-agent-playbook.md](docs/MCP-agent-playbook.md): editor bridge and agent tooling
+- [docs/RELEASING.md](docs/RELEASING.md): release pipeline
+- [docs/rendering/](docs/rendering/): renderer design notes (DDGI, GPU culling, material graphs, graphics roadmap)
 
-Join the community and help shape the future of Hex Engine.
+---
 
-# Community
+## Roadmap
+
+- [ ] Direct3D 12 backend at parity with Direct3D 11
+- [ ] World streaming and memory budgets for large scenes
+- [ ] Slang-based shader pipeline
+- [ ] Hardening multiplayer replication
+- [ ] Reactive and transparency masks for FSR 2, and dynamic resolution
+- [ ] More sample projects, tutorials and API documentation
+
+---
+
+## Contributing
+
+Contributions are welcome. Open an issue to discuss a change, or send a pull request. CI builds the modern solution filter and runs the unit tests on every push.
+
+## Community
+
 - Discord: https://discord.gg/QtQXx3QWjk
 - Discussions: GitHub Discussions
 - Website: hex-engine.com (under construction)
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
