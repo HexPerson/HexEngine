@@ -6,11 +6,16 @@
 #include <chrono>
 #include <ctime>
 #include <fstream>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace HexEngine
 {
+	namespace { bool s_restoring = false; }
+
+	bool GameStateSave::IsRestoring() { return s_restoring; }
+
 	namespace
 	{
 		struct BaselineEntity
@@ -277,12 +282,14 @@ namespace HexEngine
 				w.entity->Deserialize(w.data, file, 1 << Transform::_GetComponentId());
 				scene->Unlock();
 			}
+			s_restoring = true;
 			for (auto& w : work)
 			{
 				scene->Lock();
 				w.entity->Deserialize(w.data, file);
 				scene->Unlock();
 			}
+			s_restoring = false;
 
 			// The deserialise path moves transforms without notifying physics: move
 			// every body (and character capsule) to its restored transform.
@@ -614,11 +621,37 @@ namespace HexEngine
 
 	static bool ReadSaveJson(const fs::path& path, json& out)
 	{
-		std::ifstream f(path, std::ios::binary);
+		// One read into memory, then parse the buffer. Parsing straight from the
+		// ifstream pulls the file through the stream a character at a time, which
+		// for a multi-MB save cost tens of ms per call.
+		std::ifstream f(path, std::ios::binary | std::ios::ate);
 		if (!f)
 			return false;
-		out = json::parse(f, nullptr, false);
+		const std::streamoff size = f.tellg();
+		if (size <= 0)
+			return false;
+		std::string text((size_t)size, '\0');
+		f.seekg(0);
+		if (!f.read(text.data(), size))
+			return false;
+		out = json::parse(text, nullptr, false);
 		return !out.is_discarded() && out.is_object();
+	}
+
+	namespace
+	{
+		// ReadHeader results by file, valid while the file's size + write time are
+		// unchanged: menus list every slot each time they open, and a save is
+		// megabytes of json for a header of a few hundred bytes.
+		struct HeaderCacheEntry
+		{
+			uintmax_t size = 0;
+			fs::file_time_type written;
+			json header;
+		};
+		std::mutex g_headerCacheMutex;
+		// Heap-allocated so nothing runs at static destruction.
+		std::unordered_map<std::wstring, HeaderCacheEntry>* g_headerCache = nullptr;
 	}
 
 	bool GameStateSave::Load(const std::shared_ptr<Scene>& scene, const fs::path& path, json* headerOut, std::string* error)
@@ -647,10 +680,37 @@ namespace HexEngine
 
 	bool GameStateSave::ReadHeader(const fs::path& path, json& header)
 	{
+		std::error_code ec;
+		const uintmax_t size = fs::file_size(path, ec);
+		const bool statOk = !ec;
+		const fs::file_time_type written = statOk ? fs::last_write_time(path, ec) : fs::file_time_type();
+		const bool cacheable = statOk && !ec;
+		const std::wstring key = path.lexically_normal().wstring();
+		if (cacheable)
+		{
+			std::scoped_lock lock(g_headerCacheMutex);
+			if (g_headerCache != nullptr)
+				if (auto it = g_headerCache->find(key); it != g_headerCache->end() && it->second.size == size && it->second.written == written)
+				{
+					header = it->second.header;
+					return true;
+				}
+		}
+
 		json save;
 		if (!ReadSaveJson(path, save))
 			return false;
 		header = save.value("header", json::object());
-		return header.is_object();
+		if (!header.is_object())
+			return false;
+
+		if (cacheable)
+		{
+			std::scoped_lock lock(g_headerCacheMutex);
+			if (g_headerCache == nullptr)
+				g_headerCache = new std::unordered_map<std::wstring, HeaderCacheEntry>();
+			(*g_headerCache)[key] = HeaderCacheEntry{ size, written, header };
+		}
+		return true;
 	}
 }

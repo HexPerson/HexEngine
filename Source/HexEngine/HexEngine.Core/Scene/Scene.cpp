@@ -329,9 +329,8 @@ namespace HexEngine
 		return _giLightRevision;
 	}
 
-	// Diagnostic sibling of DiffuseGI's r_giLogRebuilds: names WHO bumped a GI
-	// revision, so a rebuild log showing geomRevOk=0/matRevOk=0 can be traced
-	// straight to its source.
+	// Names WHO bumped a GI revision (the geometry revision drives the ray
+	// tracing scene's rebuilds), so a rebuild can be traced to its source.
 	HVar r_giLogInvalidations("r_giLogInvalidations", "Log every GI revision bump with its source", false, false, true);
 
 	void Scene::NotifyGiMaterialStateChanged()
@@ -535,7 +534,7 @@ namespace HexEngine
 		if (entity == nullptr || entity->IsPendingDeletion() || entity->GetLayer() == Layer::Sky)
 			return false;
 		if (smc->IsBoundToBone() || entity->HasA<SkeletalAnimationComponent>())
-			return false;   // characters: see DiffuseGI IsGiCharacterMesh
+			return false;   // skinned characters move every frame
 		if (entity->HasFlag(EntityFlags::DoNotRender) && !smc->GetIncludeInGIWhenHidden())
 			return false;
 		return true;

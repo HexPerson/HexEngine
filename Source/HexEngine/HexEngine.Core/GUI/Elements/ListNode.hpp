@@ -3,6 +3,7 @@
 
 #include "../../Required.hpp"
 #include "Point.hpp"
+#include "Palette.hpp"
 #include "ContextMenu.hpp"
 
 namespace HexEngine
@@ -13,6 +14,8 @@ namespace HexEngine
 	class Scene;
 
 	inline const int32_t TreeListLineHeight = 20;
+	inline const int32_t TreeListIndent = 16;			// per nesting level
+	inline const int32_t TreeListChevronWidth = 16;	// expand/collapse hit zone at the start of a row
 
 	class HEX_API ListNode
 	{
@@ -67,7 +70,7 @@ namespace HexEngine
 		std::vector<ListNode*> _items;
 		void* _objectPtr = nullptr;
 		std::wstring _badge;
-		math::Color _badgeColour = math::Color(1.0f, 0.75f, 0.2f, 1.0f);
+		math::Color _badgeColour = Palette::Warning;
 
 	public:
 		OnClickNode _onClick;

@@ -1,5 +1,8 @@
 # HexEngine GI GPU Migration Plan
 
+> **Superseded (2026-11-30):** this plan covered the voxel `DiffuseGI`, which has been
+> retired in favour of DDGI. See [ddgi-plan.md](ddgi-plan.md), Phase 7. Kept for history.
+
 This document tracks the engineering migration of diffuse GI from CPU-driven triangle generation toward a GPU-driven worklist architecture.
 
 ## Current Implementation Status

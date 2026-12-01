@@ -13,11 +13,16 @@
 #include "../../GUI/Elements/ComponentWidget.hpp"
 #include "../../GUI/Elements/DragFloat.hpp"
 #include "../../GUI/Elements/LineEdit.hpp"
+#include "../../Input/HVar.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace HexEngine
 {
+	// Every character's every step used to be logged: with a crowd that was several
+	// lines a second, enough to push other lines out of the editor bridge's log ring.
+	HVar fx_footstepLog("fx_footstepLog", "Log each footstep (who, which foot, surface) - debug only", false, false, true);
+
 	namespace
 	{
 		// One pool for every character: clones stay alive until they finish
@@ -176,8 +181,9 @@ namespace HexEngine
 		g_pEnv->_audioManager->Play(voice, hit.position);
 		s_voices.push_back(std::move(voice));
 
-		LOG_DEBUG("Footstep: %s %s on %s (%s)", e->GetName().c_str(), left ? "L" : "R",
-			hit.entity != nullptr ? hit.entity->GetName().c_str() : "?", soft ? "soft" : "hard");
+		if (fx_footstepLog._val.b)
+			LOG_DEBUG("Footstep: %s %s on %s (%s)", e->GetName().c_str(), left ? "L" : "R",
+				hit.entity != nullptr ? hit.entity->GetName().c_str() : "?", soft ? "soft" : "hard");
 	}
 
 	void FootstepComponent::OnMessage(Message* message, MessageListener* sender)

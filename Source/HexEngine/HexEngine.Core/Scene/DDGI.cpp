@@ -8,8 +8,6 @@
 #include "../Graphics/GBuffer.hpp"
 #include "../Graphics/GpuProfiler.hpp"
 #include "../Graphics/ISSAOProvider.hpp"
-#include "../Graphics/DiffuseGIAOProvider.hpp"
-#include "../Graphics/DiffuseGIAOProvider.hpp"
 #include "../GUI/GuiRenderer.hpp"
 #include "../Physics/PhysUtils.hpp"
 #include "Scene.hpp"
@@ -23,7 +21,7 @@ namespace HexEngine
 	extern HVar r_physicalLightUnits; // SceneRenderer.cpp
 	extern HVar r_gpuTimings;         // GpuProfiler.cpp
 
-	HVar r_ddgi("r_ddgi", "DDGI probe GI (compute ray traced). Replaces the voxel GI, flat ambient and sky fill while on. Default since 2026-11-24 (0 = old voxel GI)", true, false, true);
+	HVar r_ddgi("r_ddgi", "DDGI probe GI (compute ray traced). Replaces the flat ambient and sky fill while on (0 = no indirect diffuse)", true, false, true);
 	HVar r_ddgiDebug("r_ddgiDebug", "DDGI debug view: 0 off, 1 indirect diffuse only, 2 probe irradiance only", 0, 0, 2);
 	HVar r_ddgiSpacing("r_ddgiSpacing", "Cascade-0 probe spacing (m); cascade n spacing = spacing * r_ddgiCascadeScale^n", 1.0f, 0.25f, 8.0f);
 	HVar r_ddgiCascadeScale("r_ddgiCascadeScale", "Spacing ratio between DDGI cascades", 3.0f, 1.5f, 8.0f);
@@ -60,8 +58,13 @@ namespace HexEngine
 	HVar r_ddgiFogIndoor("r_ddgiFogIndoor", "Weather fog density left in fully enclosed air (froxels scale extinction by DDGI sky visibility; 1 = no change, 0 = no fog indoors). Sun shafts are unaffected", 0.0f, 0.0f, 1.0f);
 	HVar r_ddgiFogRange("r_ddgiFogRange", "Max distance (m) at which froxels consult the DDGI probes for indoor fog (beyond: open air, saves cost)", 64.0f, 0.0f, 400.0f);
 	HVar r_ddgiSkySaturation("r_ddgiSkySaturation", "Saturation of the sky light the probes gather (1 = the sky's true blue, 0 = neutral). Art control: at midday the saturated sky fill washed every surface blue; lowering it keeps the fill amount but lets the sun's warmth dominate. 0.6 = 2026-11-24 warm-midday pass", 0.6f, 0.0f, 1.5f);
-	HVar r_ddgiAO("r_ddgiAO", "Screen-space AO (HBAO+ plugin) on the DDGI probe term: contact shading the 1 m probe grid cannot resolve (0 = off)", 1.0f, 0.0f, 1.0f);
+	HVar r_ddgiAO("r_ddgiAO", "AO strength on the DDGI probe term (ray traced r_rtao and/or the HBAO+ plugin, darker wins): contact shading the 1 m probe grid cannot resolve (0 = off)", 1.0f, 0.0f, 1.0f);
+	HVar r_rtao("r_rtao", "Ray-traced AO through the DDGI BVH for the probe term (half res, denoised); combined with HBAO+ (darker wins) when that plugin is loaded. 0 = HBAO+ only", true, false, true);
+	HVar r_rtaoRadius("r_rtaoRadius", "Ray-traced AO ray length (m)", 1.0f, 0.1f, 4.0f);
+	HVar r_rtaoRays("r_rtaoRays", "Ray-traced AO rays per half-res pixel", 4, 1, 16);
+	HVar r_rtaoFalloff("r_rtaoFalloff", "Ray-traced AO distance falloff exponent (1 = linear fade to the ray end, higher = only near hits fade)", 1.0f, 0.25f, 4.0f);
 	HVar r_rtDebug("r_rtDebug", "Ray tracer validation view: 1 raster agreement, 2 instance, 3 normal, 4 albedo, 5 emissive", 0, 0, 5);
+	HVar r_ssrRtFallback("r_ssrRtFallback", "SSR rays the screen cannot resolve are traced through the DDGI ray-tracing BVH (real off-screen geometry instead of the environment probe). Needs r_ddgi", true, false, true);
 
 	namespace
 	{
@@ -127,6 +130,11 @@ namespace HexEngine
 		SAFE_DELETE(_ssgiRT);
 		SAFE_DELETE(_ssgiBlurRT);
 		SAFE_DELETE(_aoRT);
+		SAFE_DELETE(_rtaoRT);
+		SAFE_DELETE(_rtaoBlurRT);
+		SAFE_RELEASE(_rtaoConstants);
+		_hbaoValid = false;
+		_rtaoWanted = false;
 		_traceShader.reset();
 		_blendIrrShader.reset();
 		_blendDepthShader.reset();
@@ -134,6 +142,7 @@ namespace HexEngine
 		_ssgiShader.reset();
 		_ssgiBlurShader.reset();
 		_rtDebugShader.reset();
+		_rtaoShader.reset();
 		_rt.Destroy();
 		_resourcesFailed = false;
 	}
@@ -179,6 +188,7 @@ namespace HexEngine
 			_ssgiShader = IShader::Create("EngineData.Shaders/DDGISSGI.hcs");
 			_ssgiBlurShader = IShader::Create("EngineData.Shaders/DDGISSGIBlur.hcs");
 			_rtDebugShader = IShader::Create("EngineData.Shaders/RtDebug.hcs");
+			_rtaoShader = IShader::Create("EngineData.Shaders/DDGIRTAO.hcs");   // optional: none = HBAO+ only
 			if (!ComputeOf(_traceShader) || !ComputeOf(_blendIrrShader) || !ComputeOf(_blendDepthShader) || !_applyShader)
 			{
 				LOG_WARN("DDGI: shaders failed to load - DDGI disabled");
@@ -600,19 +610,22 @@ namespace HexEngine
 	float DDGI::RenderAmbientOcclusion(Camera* camera, const GBuffer& gbuffer, ITexture2D* beautyTarget)
 	{
 		// The probe grid is 1 m: it cannot shade the contact between a phone
-		// box and the pavement, a shelf and the wall. The voxel path got this
-		// from voxel AO; DDGI takes it from the screen-space AO plugin.
+		// box and the pavement, a shelf and the wall, so contact AO comes
+		// from the screen-space AO plugin (none loaded = no contact AO).
 		//
 		// The provider interface only "multiplies AO into a target" (HBAO+
 		// output blend MULTIPLY_RGB), so it renders into a white-cleared
-		// target here, which leaves exactly the AO term in it. The
-		// in-engine fallback provider (DiffuseGIAOProvider) reads the voxel
-		// field, which is frozen while DDGI owns GI - never use it.
+		// target here, which leaves exactly the AO term in it.
+		//
+		// Ray-traced AO (r_rtao) runs later, in Apply, once the frame's DDGI
+		// constants are bound; here it only decides whether it will, so the
+		// constants carry the strength when HBAO+ is absent.
 		const float strength = r_ddgiAO._val.f32;
+		_hbaoValid = false;
+		_rtaoWanted = strength > 0.0f && r_rtao._val.b && _rtaoShader != nullptr && _rt.IsReady();
 		auto* provider = g_pEnv->_ssaoProvider;
-		if (strength <= 0.0f || provider == nullptr || dynamic_cast<DiffuseGIAOProvider*>(provider) != nullptr ||
-			gbuffer.GetDepthBuffer() == nullptr)
-			return 0.0f;
+		if (strength <= 0.0f || provider == nullptr || gbuffer.GetDepthBuffer() == nullptr)
+			return _rtaoWanted ? strength : 0.0f;
 		auto* graphics = g_pEnv->_graphicsDevice;
 		const int32_t w = beautyTarget->GetWidth();
 		const int32_t h = beautyTarget->GetHeight();
@@ -625,13 +638,14 @@ namespace HexEngine
 				(D3D11_CPU_ACCESS_FLAG)0, D3D11_RTV_DIMENSION_TEXTURE2D, D3D11_UAV_DIMENSION_UNKNOWN,
 				D3D11_SRV_DIMENSION_TEXTURE2D, D3D11_DSV_DIMENSION_UNKNOWN, D3D11_USAGE_DEFAULT, 0);
 			if (_aoRT == nullptr)
-				return 0.0f;
+				return _rtaoWanted ? strength : 0.0f;
 			_aoRT->SetDebugName("DDGI_AO");
 		}
 		GPU_SCOPE("DDGI.AO");
 		graphics->UnbindAllPixelShaderResources();
 		_aoRT->ClearRenderTargetView(math::Color(1, 1, 1, 1));
 		provider->ApplyAmbientOcclusion(camera, gbuffer.GetDepthBuffer(), nullptr, _aoRT);
+		_hbaoValid = true;
 		return strength;
 	}
 
@@ -725,6 +739,84 @@ namespace HexEngine
 			}
 		}
 
+		// --- Ray-traced AO, half resolution -----------------------------
+		// Short cosine rays through the BVH (DDGIRTAO), denoised with the
+		// SSGI bilateral blur (same layout: r = open, a = eye distance) and
+		// upsampled depth-aware by the apply pass (t9).
+		ITexture2D* rtaoOut = nullptr;
+		if (_rtaoWanted && _rtaoShader != nullptr && _rt.IsReady())
+		{
+			GPU_SCOPE("DDGI.RTAO");
+			const int32_t hw = (w + 1) / 2;
+			const int32_t hh = (h + 1) / 2;
+			auto ensureHalf = [&](ITexture2D*& rt, const char* name)
+			{
+				if (rt != nullptr && rt->GetWidth() == hw && rt->GetHeight() == hh)
+					return;
+				SAFE_DELETE(rt);
+				rt = graphics->CreateTexture2D(
+					hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT, 1,
+					D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 1, 1, 0, nullptr,
+					(D3D11_CPU_ACCESS_FLAG)0, D3D11_RTV_DIMENSION_TEXTURE2D, D3D11_UAV_DIMENSION_UNKNOWN,
+					D3D11_SRV_DIMENSION_TEXTURE2D, D3D11_DSV_DIMENSION_UNKNOWN, D3D11_USAGE_DEFAULT, 0);
+				if (rt != nullptr)
+					rt->SetDebugName(name);
+			};
+			ensureHalf(_rtaoRT, "DDGI_RTAOHalf");
+			if (_rtaoConstants == nullptr)
+			{
+				D3D11_BUFFER_DESC desc = {};
+				desc.ByteWidth = 16;
+				desc.Usage = D3D11_USAGE_DEFAULT;
+				desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+				if (FAILED(Dev()->CreateBuffer(&desc, nullptr, &_rtaoConstants)))
+					_rtaoConstants = nullptr;
+			}
+			if (_rtaoRT != nullptr && _rtaoConstants != nullptr)
+			{
+				const float params[4] = { r_rtaoRadius._val.f32, static_cast<float>(r_rtaoRays._val.i32), r_rtaoFalloff._val.f32, 0.0f };
+				ctx->UpdateSubresource(_rtaoConstants, 0, nullptr, params, 0, 0);
+
+				graphics->SetRenderTarget(_rtaoRT);
+				D3D11_VIEWPORT hvp = {};
+				hvp.Width = static_cast<float>(hw);
+				hvp.Height = static_cast<float>(hh);
+				hvp.MaxDepth = 1.0f;
+				graphics->SetViewport(hvp);
+				graphics->UnbindAllPixelShaderResources();
+				gbuffer.BindAsShaderResource();
+				_rt.BindPS(ctx);
+				ctx->PSSetConstantBuffers(9, 1, &_rtaoConstants);
+				gui->StartFrame();
+				gui->FullScreenTexturedQuad(nullptr, _rtaoShader.get());
+				gui->EndFrame();
+				ID3D11Buffer* nullCb9 = nullptr;
+				ctx->PSSetConstantBuffers(9, 1, &nullCb9);
+				RtScene::UnbindPS(ctx);
+				graphics->UnbindAllPixelShaderResources();
+				rtaoOut = _rtaoRT;
+
+				// Same 5x5 edge-aware denoise as the SSGI gather (stride from
+				// r_ddgiSSGIBlur via the b8 constants bound above).
+				if (r_ddgiSSGIBlur._val.f32 > 0.0f && _ssgiBlurShader != nullptr)
+				{
+					ensureHalf(_rtaoBlurRT, "DDGI_RTAOBlur");
+					if (_rtaoBlurRT != nullptr)
+					{
+						graphics->SetRenderTarget(_rtaoBlurRT);
+						graphics->SetViewport(hvp);
+						gbuffer.BindAsShaderResource();
+						graphics->SetTexture2D(6, _rtaoRT);
+						gui->StartFrame();
+						gui->FullScreenTexturedQuad(nullptr, _ssgiBlurShader.get());
+						gui->EndFrame();
+						graphics->UnbindAllPixelShaderResources();
+						rtaoOut = _rtaoBlurRT;
+					}
+				}
+			}
+		}
+
 		// --- Apply: straight into beauty --------------------------------
 		// Additive (ONE/ONE, destination alpha kept) in normal mode; debug
 		// views replace beauty (opaque). The apply shader does not read the
@@ -747,8 +839,12 @@ namespace HexEngine
 		gbuffer.BindAsShaderResource();
 		if (ssgi && ssgiOut != nullptr)
 			graphics->SetTexture2D(6, ssgiOut);
-		if (_aoStrength > 0.0f && _aoRT != nullptr)
+		// AO sources are detected by whether they are bound (DdgiAOOpen):
+		// only this frame's results go in.
+		if (_aoStrength > 0.0f && _hbaoValid && _aoRT != nullptr)
 			graphics->SetTexture2D(7, _aoRT);
+		if (_aoStrength > 0.0f && rtaoOut != nullptr)
+			graphics->SetTexture2D(9, rtaoOut);
 		ID3D11ShaderResourceView* probeSrvs[9] = {
 			_cascades[0].irradianceSrv, _cascades[1].irradianceSrv, _cascades[2].irradianceSrv,
 			_cascades[0].depthSrv, _cascades[1].depthSrv, _cascades[2].depthSrv,
@@ -808,6 +904,7 @@ namespace HexEngine
 		{
 			ID3D11Buffer* nullCb = nullptr;
 			ctx->PSSetConstantBuffers(8, 1, &nullCb);
+			RtScene::UnbindPS(ctx);
 			return;
 		}
 		ID3D11ShaderResourceView* probeSrvs[9] = {
@@ -816,6 +913,21 @@ namespace HexEngine
 			_cascades[0].stateSrv, _cascades[1].stateSrv, _cascades[2].stateSrv };
 		ctx->PSSetShaderResources(56, 9, probeSrvs);
 		ctx->PSSetConstantBuffers(8, 1, &_constantBuffer);
+
+		// The BVH at t52-t55 for SSR's ray-traced fallback - only when it is
+		// complete (a partly uploaded scene reads zeros) and the cvar is on.
+		// Null binds read as an empty TLAS and the shader skips the path.
+		if (r_ssrRtFallback._val.b && _rt.IsReady())
+			_rt.BindPS(ctx);
+		else
+			RtScene::UnbindPS(ctx);
+	}
+
+	void DDGI::UnbindReflectionPS() const
+	{
+		if (g_pEnv == nullptr || g_pEnv->_graphicsDevice == nullptr || g_pEnv->_graphicsDevice->GetBackend() != GraphicsBackend::D3D11)
+			return;
+		RtScene::UnbindPS(Ctx());
 	}
 
 	void DDGI::DrawRtDebug(const GBuffer& gbuffer, ITexture2D* beautyTarget)

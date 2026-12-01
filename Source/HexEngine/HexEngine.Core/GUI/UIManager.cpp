@@ -1,5 +1,7 @@
 
 #include "UIManager.hpp"
+#include "Elements/UiDraw.hpp"
+#include <algorithm>
 #include "Elements\Dialog.hpp"
 #include "../Environment/IEnvironment.hpp"
 #include "../Scene/SceneManager.hpp"
@@ -106,7 +108,9 @@ namespace HexEngine
 
 		//renderer->EnableScaling(true);
 
+		_tooltipCandidate = nullptr;
 		RenderElement(_rootElement, GetRenderer());
+		RenderTooltip(GetRenderer());
 
 		//renderer->EnableScaling(false);		
 	}
@@ -185,12 +189,58 @@ namespace HexEngine
 		element->Render(renderer, _width, _height);	
 		element->PostRender(renderer, _width, _height);
 
+		// Later elements draw on top, so the last hovered one wins.
+		if (!element->GetTooltip().empty() && element->IsMouseOver(true))
+			_tooltipCandidate = element;
+
 		for (auto& child : element->GetChildren())
 		{
 			RenderElement(child, renderer);
 		}
 
 		element->PostRenderChildren(renderer, _width, _height);
+	}
+
+	void UIManager::RenderTooltip(GuiRenderer* renderer)
+	{
+		constexpr uint64_t kDelayMs = 450;
+		constexpr int32_t kPadX = 7;
+		constexpr int32_t kPadY = 4;
+		constexpr int32_t kCursorOffsetX = 12;
+		constexpr int32_t kCursorOffsetY = 20;
+
+		if (_tooltipCandidate != _tooltipElement)
+		{
+			_tooltipElement = _tooltipCandidate;
+			_tooltipSince = GetTickCount64();
+		}
+
+		if (_tooltipElement == nullptr || GetTickCount64() - _tooltipSince < kDelayMs)
+			return;
+
+		// Not while a button is held (dragging, scrubbing).
+		if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0)
+			return;
+
+		const std::wstring& text = _tooltipElement->GetTooltip();
+		auto* font = renderer->_style.font.get();
+		int32_t textW = 0, textH = 0;
+		font->MeasureText((uint8_t)Style::FontSize::Tiny, text, textW, textH);
+
+		int32_t mx = 0, my = 0;
+		g_pEnv->_inputSystem->GetMousePosition(mx, my);
+
+		const int32_t w = textW + kPadX * 2;
+		const int32_t h = std::max(textH, 14) + kPadY * 2;
+		int32_t x = mx + kCursorOffsetX;
+		int32_t y = my + kCursorOffsetY;
+		if (x + w > (int32_t)_width - 4)
+			x = std::max(4, (int32_t)_width - 4 - w);
+		if (y + h > (int32_t)_height - 4)
+			y = my - h - 6;	// above the cursor near the bottom edge
+
+		UiDraw::FloatingPanel(renderer, x, y, w, h, Palette::Surface4);
+		renderer->PrintText(font, (uint8_t)Style::FontSize::Tiny, x + kPadX, y + h / 2, Palette::TextPrimary, FontAlign::CentreUD, text);
 	}
 
 	bool UIManager::OnInputEvent(InputEvent event, InputData* data)
@@ -265,6 +315,10 @@ namespace HexEngine
 
 		if (_inputFocs == element)
 			_inputFocs = nullptr;
+		if (_tooltipElement == element)
+			_tooltipElement = nullptr;
+		if (_tooltipCandidate == element)
+			_tooltipCandidate = nullptr;
 
 		if (std::find(_pendingDeletion.begin(), _pendingDeletion.end(), element) == _pendingDeletion.end())
 		{

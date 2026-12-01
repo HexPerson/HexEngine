@@ -80,10 +80,10 @@ the server's `instructions`.
   [{component, fields}]}` or `add_component` / `set_component_field` (enum fields
   take names; objects merge).
 - **Look:** cvars (`list_cvars`, `set_cvars`) are saved with the scene.
-- **Glowing things:** emissive materials also light the world through voxel GI
-  (`emissiveAffectsGI`, on by default). A few bright emitters can flood the area
-  with their colour after a few seconds; keep emission modest or set
-  `emissiveAffectsGI: false` for decorative glow.
+- **Glowing things:** emissive materials also light the world through DDGI's
+  ray-traced probes (`emissiveAffectsGI`, on by default). A few bright emitters
+  can flood the area with their colour after a few seconds; keep emission
+  modest or set `emissiveAffectsGI: false` for decorative glow.
 - **Terrain:** a heightfield via `create_mesh_entity` (grid vertices + UVs,
   `saveAs`) works well up to ~100k vertices. Verify the winding with a downward
   `raycast {only: [terrain]}`: the hit must not report `backFace`.

@@ -17,6 +17,7 @@
 #include "../../Scene/SceneManager.hpp"
 #include "../../Scene/Scene.hpp"
 #include "../../Environment/LogFile.hpp"
+#include "../../FileSystem/GameStateSave.hpp"
 #include "../../Environment/TimeManager.hpp"
 #include "../../Audio/AudioManager.hpp"
 #include "../../Audio/SoundEffect.hpp"
@@ -604,6 +605,27 @@ namespace HexEngine
 			targetLook = _camLookSmoothed;
 		targetLook.Normalize();
 
+		// Keep the look at most ~53 deg off the horizon. With the bike pitched
+		// near vertical (quarter pipe, a tumble in the air) the look direction
+		// ran parallel to the camera's world-up, the view basis degenerated and
+		// the camera flipped about. Heading comes from the look itself, or from
+		// `fallback` when the look is (almost) straight up/down.
+		auto clampLookPitch = [](math::Vector3 look, const math::Vector3& fallback) -> math::Vector3
+		{
+			constexpr float kMaxPitchSin = 0.8f;
+			if (std::fabs(look.y) <= kMaxPitchSin)
+				return look;
+			math::Vector3 flat(look.x, 0.0f, look.z);
+			if (flat.LengthSquared() < 1e-4f)
+				flat = math::Vector3(fallback.x, 0.0f, fallback.z);
+			if (flat.LengthSquared() < 1e-6f)
+				flat = math::Vector3(0.0f, 0.0f, -1.0f);
+			flat.Normalize();
+			const float y = std::copysign(kMaxPitchSin, look.y);
+			return flat * std::sqrt(1.0f - y * y) + math::Vector3(0.0f, y, 0.0f);
+		};
+		targetLook = clampLookPitch(targetLook, _camSmoothInit ? _camLookSmoothed : targetLook);
+
 		if (!_camSmoothInit)
 		{
 			_camEyeSmoothed = targetEye;
@@ -619,6 +641,10 @@ namespace HexEngine
 		_camLookSmoothed += (targetLook - _camLookSmoothed) * al;
 		if (_camLookSmoothed.LengthSquared() < 1e-6f)
 			_camLookSmoothed = targetLook;
+		_camLookSmoothed.Normalize();
+		// Blending between two headings (the bike turning round at the top of a
+		// quarter pipe) can pass close to vertical: clamp the blend as well.
+		_camLookSmoothed = clampLookPitch(_camLookSmoothed, targetLook);
 		_camLookSmoothed.Normalize();
 
 		// Move the camera entity transform to the seat. The physics->transform
@@ -704,6 +730,10 @@ namespace HexEngine
 		const float master = std::max(_tuning.audioVolume, 0.0f);
 		startLoop(_engineMaster, _engineInst, _tuning.engineSoundPath, _tuning.engineVolIdle * master, _tuning.enginePitchIdle);
 		startLoop(_windMaster, _windInst, _tuning.windSoundPath, 0.0f, 0.0f);
+		startLoop(_pedalMaster, _pedalInst, _tuning.pedalSoundPath, 0.0f, 0.0f);
+		startLoop(_freewheelMaster, _freewheelInst, _tuning.freewheelSoundPath, 0.0f, 0.0f);
+		_pedalGain = 0.0f;
+		_freewheelGain = 0.0f;
 
 		// Skid clip is prepared now but only looped on demand (while sliding).
 		_skidInst.reset();
@@ -733,7 +763,11 @@ namespace HexEngine
 			if (_engineInst) am->Stop(_engineInst);
 			if (_windInst)   am->Stop(_windInst);
 			if (_skidInst)   am->Stop(_skidInst);
+			if (_pedalInst)  am->Stop(_pedalInst);
+			if (_freewheelInst) am->Stop(_freewheelInst);
 		}
+		_pedalInst.reset();
+		_freewheelInst.reset();
 		_engineInst.reset();
 		_windInst.reset();
 		_skidInst.reset();
@@ -766,8 +800,39 @@ namespace HexEngine
 			_windInst->SetPosition(pos);
 		}
 
+		// Bicycle drivetrain: pedalling (chain whir) or coasting (freewheel clicks).
+		if (_pedalInst != nullptr || _freewheelInst != nullptr)
+		{
+			const float dtA = (g_pEnv->_timeManager != nullptr) ? std::clamp(g_pEnv->_timeManager->GetFrameTime(), 0.0f, 0.1f) : 0.016f;
+			const float speedAbs = std::fabs(_forwardSpeed);
+			const bool pedalling = !_crashed && _input.throttle > 0.05f && _forwardSpeed > -0.3f;
+			const bool coasting = !_crashed && !pedalling && speedAbs > 0.6f;
+			const float k = 1.0f - std::exp(-12.0f * dtA);   // ~0.1 s blend
+			_pedalGain += ((pedalling ? 1.0f : 0.0f) - _pedalGain) * k;
+			_freewheelGain += ((coasting ? 1.0f : 0.0f) - _freewheelGain) * k;
+			if (_pedalInst != nullptr)
+			{
+				// Cadence (pitch) and effort (volume) rise with speed and throttle.
+				_pedalInst->SetPitch(lerp(-0.35f, 0.35f, speedFactor));
+				_pedalInst->SetVolume(_tuning.pedalVolume * _pedalGain * std::clamp(0.45f + 0.55f * _input.throttle, 0.0f, 1.0f) * master);
+				_pedalInst->SetPosition(pos);
+			}
+			if (_freewheelInst != nullptr)
+			{
+				// Pawl clicks per second = wheel revs/s x ~24 engagements; the clip
+				// is 40 clicks/s at pitch 0 and pitch is in octaves (-1..1).
+				const float circumference = 6.2831853f * std::max(_tuning.wheelRadius, 0.1f);
+				const float clicksPerSec = std::max(speedAbs / circumference * 24.0f, 1.0f);
+				_freewheelInst->SetPitch(std::clamp(std::log2(clicksPerSec / 40.0f), -1.0f, 1.0f));
+				_freewheelInst->SetVolume(_tuning.freewheelVolume * _freewheelGain * std::clamp(speedAbs / 5.0f, 0.3f, 1.0f) * master);
+				_freewheelInst->SetPosition(pos);
+			}
+		}
+
 		// Skid: slide sideways, or handbrake, at speed on the ground.
-		const bool skidding = _grounded && std::fabs(_forwardSpeed) > 1.0f &&
+		// Wheels on the road THIS frame (_airTime resets only on touch): no skid
+		// noise in the short coyote window after leaving a ramp or kerb.
+		const bool skidding = _grounded && _airTime <= 0.0f && std::fabs(_forwardSpeed) > 1.0f &&
 			(_lateralSlip > 2.0f || (_input.handbrake && speedFactor > 0.1f));
 		if (skidding && _skidInst != nullptr)
 		{
@@ -843,6 +908,12 @@ namespace HexEngine
 		file->Serialize(t, "engineVolMax", _tuning.engineVolMax);
 		file->Serialize(t, "windVolMax", _tuning.windVolMax);
 		file->Serialize(t, "skidVolume", _tuning.skidVolume);
+		file->Serialize(t, "rampRiding", _tuning.rampRiding);
+		file->Serialize(t, "airSpinRate", _tuning.airSpinRate);
+		file->Serialize(t, "pedalSoundPath", _tuning.pedalSoundPath);
+		file->Serialize(t, "freewheelSoundPath", _tuning.freewheelSoundPath);
+		file->Serialize(t, "pedalVolume", _tuning.pedalVolume);
+		file->Serialize(t, "freewheelVolume", _tuning.freewheelVolume);
 	}
 
 	void DrivableComponent::Deserialize(json& data, JsonFile* file, uint32_t mask)
@@ -877,7 +948,9 @@ namespace HexEngine
 
 		// Per-vehicle handling tuning. Missing keys keep the struct defaults, so
 		// older scenes load fine and only overrides are read back.
-		if (data.find("tuning") != data.end())
+		// A game save carries the whole component, tuning included: keep the
+		// authored tuning (scene / prefab) so retuned vehicles reach old saves.
+		if (data.find("tuning") != data.end() && !GameStateSave::IsRestoring())
 		{
 			json& t = data["tuning"];
 			file->Deserialize(t, "hover", _tuning.hover);
@@ -928,6 +1001,12 @@ namespace HexEngine
 			file->Deserialize(t, "engineVolMax", _tuning.engineVolMax);
 			file->Deserialize(t, "windVolMax", _tuning.windVolMax);
 			file->Deserialize(t, "skidVolume", _tuning.skidVolume);
+			file->Deserialize(t, "rampRiding", _tuning.rampRiding);
+			file->Deserialize(t, "airSpinRate", _tuning.airSpinRate);
+			file->Deserialize(t, "pedalSoundPath", _tuning.pedalSoundPath);
+			file->Deserialize(t, "freewheelSoundPath", _tuning.freewheelSoundPath);
+			file->Deserialize(t, "pedalVolume", _tuning.pedalVolume);
+			file->Deserialize(t, "freewheelVolume", _tuning.freewheelVolume);
 		}
 	}
 
@@ -1046,6 +1125,8 @@ namespace HexEngine
 		addSound(L"Engine sound (loop)", &_tuning.engineSoundPath, &_engineMaster);
 		addSound(L"Skid sound (loop)", &_tuning.skidSoundPath, &_skidMaster);
 		addSound(L"Wind sound (loop)", &_tuning.windSoundPath, &_windMaster);
+		addSound(L"Pedal sound (loop)", &_tuning.pedalSoundPath, &_pedalMaster);
+		addSound(L"Freewheel sound (loop)", &_tuning.freewheelSoundPath, &_freewheelMaster);
 
 		addF(L"Audio volume", &_tuning.audioVolume, 0.0f, 2.0f, 0.02f);
 		addF(L"Engine pitch idle", &_tuning.enginePitchIdle, -1.0f, 1.0f, 0.02f);
@@ -1054,6 +1135,10 @@ namespace HexEngine
 		addF(L"Engine vol max", &_tuning.engineVolMax, 0.0f, 1.0f, 0.02f);
 		addF(L"Wind vol max", &_tuning.windVolMax, 0.0f, 1.0f, 0.02f);
 		addF(L"Skid volume", &_tuning.skidVolume, 0.0f, 1.0f, 0.02f);
+		addF(L"Pedal volume", &_tuning.pedalVolume, 0.0f, 1.0f, 0.02f);
+		new Checkbox(widget, widget->GetNextPos(), Point(w, 18), L"Ramp riding (skate park)", &_tuning.rampRiding);
+		addF(L"Air spin rate (deg/s)", &_tuning.airSpinRate, 0.0f, 900.0f, 5.0f);
+		addF(L"Freewheel volume", &_tuning.freewheelVolume, 0.0f, 1.0f, 0.02f);
 
 		new Checkbox(widget, widget->GetNextPos(), Point(w, 18), L"Debug log (grounded/speed/ray)", &_tuning.debug);
 
@@ -1347,8 +1432,11 @@ namespace HexEngine
 			math::Vector3 wlAdj = wl;
 			wlAdj.y += bottomLocalY;
 			const math::Vector3 anchor = pos + math::Vector3::Transform(wlAdj, rot);
-			const math::Vector3 from = anchor + worldUp * probeUp;
-			const math::Vector3 to = anchor - worldUp * maxDrop;
+			// Ramp riding: probe along the bike's own down axis, so a ramp face the
+			// bike is already riding stays under its wheels (straight down misses it).
+			const math::Vector3 probeDown = (_tuning.rampRiding && !hover && up.y > 0.05f) ? -up : -worldUp;
+			const math::Vector3 from = anchor - probeDown * probeUp;
+			const math::Vector3 to = anchor + probeDown * maxDrop;
 
 			if (!capturedRay) { _dbgFromY = from.y; _dbgToY = to.y; capturedRay = true; }
 
@@ -1357,7 +1445,7 @@ namespace HexEngine
 			// colliders that live directly in the PhysX scene). Ignore our own body.
 			RayHit hit;
 			const float rayLen = probeUp + maxDrop;
-			if (g_pEnv->_physicsSystem->RayCastScene(from, -worldUp, rayLen, &hit, _body) > 0)
+			if (g_pEnv->_physicsSystem->RayCastScene(from, probeDown, rayLen, &hit, _body) > 0)
 			{
 				if (_dbgHitDist < 0.0f)
 				{
@@ -1400,7 +1488,9 @@ namespace HexEngine
 				// report the box's SIDE face; averaging that in tilts the ground
 				// normal for a frame (upright torque + downforce kick = a bobble).
 				// Only walkable-ish surfaces shape the ground normal.
-				if (hit.normal.y > 0.7f)
+				// Ramp riding: anything roughly under the wheels up to ~85 deg is ground.
+				const bool groundish = _tuning.rampRiding ? (hit.normal.Dot(up) > 0.5f && hit.normal.y > 0.08f) : hit.normal.y > 0.7f;
+				if (groundish)
 					groundNormalAccum += hit.normal;
 				if (hit.normal.y > 0.98f)
 				{
@@ -1416,11 +1506,17 @@ namespace HexEngine
 		// of dead-stopping the instant the ray clears the ground).
 		_dbgHits = grounded;
 		const bool contact = grounded > 0;
-		if (contact)
+		// "contact" only says a wheel ray found ground, and the rays reach
+		// groundReach (1.5 m) below the wheels - true for most of a hop or a
+		// drop off a ledge, so grip, handbrake and the skid sound all worked in
+		// the air. Ground authority needs the wheels actually near the ground.
+		const float touchGap = (minHitDist < FLT_MAX) ? (minHitDist - probeUp) : maxDrop;
+		const bool touching = contact && (_tuning.hover || touchGap < 0.25f);
+		if (touching)
 			_airTime = 0.0f;
 		else
 			_airTime += dt;
-		_grounded = contact || (_airTime < 0.2f);
+		_grounded = touching || (_airTime < 0.2f);
 
 		math::Vector3 groundNormal = worldUp;
 		if (contact)
@@ -1580,6 +1676,18 @@ namespace HexEngine
 		const bool airborneNow = !contact || wheelGap > 0.15f;
 		if (airborneNow)
 		{
+			if (_airborneTime <= 0.0f)
+			{
+				_takeoffY = pos.y;
+				_airPeakY = pos.y;
+				_airSpinDegrees = 0.0f;
+				// Ramp air = left the ground off a steep face (kicker lip, quarter
+				// pipe), ~20 deg+. Hops, kerb drops and bumps in the street are not
+				// ramp air: the skate-park air behaviour (nose follows the flight
+				// path, steer = spin) stays off for them.
+				_airFromRamp = _lastGroundNormalY < 0.94f;
+			}
+			_airPeakY = std::max(_airPeakY, pos.y);
 			_airborneTime += dt;
 			_lastVerticalSpeed = vel.y;
 		}
@@ -1595,18 +1703,38 @@ namespace HexEngine
 			if (_airborneTime > 0.12f && _playerControlled && !_crashed && _remountGrace <= 0.0f)
 			{
 				const float tiltDeg = std::acos(std::clamp(up.Dot(groundNormal), -1.0f, 1.0f)) * 57.2957795f;
-				if (tiltDeg > _tuning.crashLandAngle)
+				// Ramp riding forgives a little more (landing into a transition).
+				const float limit = _tuning.rampRiding ? std::max(_tuning.crashLandAngle, 50.0f) : _tuning.crashLandAngle;
+				if (tiltDeg > limit)
 					TriggerCrash("bad landing", hSpeed);
 			}
+			if (_airborneTime > 0.25f && _playerControlled)
+			{
+				_airResult.seconds = _airborneTime;
+				_airResult.height = std::max(0.0f, _airPeakY - _takeoffY);
+				_airResult.spinDegrees = _airSpinDegrees;
+				_airResult.clean = !_crashed;
+				_airResultEvent = true;
+			}
 			_airborneTime = 0.0f;
+			_airSpinDegrees = 0.0f;
+			_airFromRamp = false;
+			if (contact)
+				_lastGroundNormalY = groundNormal.y;
 		}
+		// Skate-park air control only for a real ramp launch on a ramp-riding bike.
+		const bool rampAir = _tuning.rampRiding && airborneNow && _airFromRamp;
 
 		// Lost balance: the bike rearing up against a kerb face or going over
 		// sideways (well past the ~24 deg max lean) - the rider can't stay on.
 		if (_playerControlled && !_crashed && _remountGrace <= 0.0f)
 		{
-			const float tiltDeg = std::acos(std::clamp(up.Dot(worldUp), -1.0f, 1.0f)) * 57.2957795f;
-			if (tiltDeg > 55.0f)
+			// Ramp riding: balance is measured against the surface the wheels are
+			// on (a quarter pipe is meant to tip the bike up), and not in the air
+			// (the landing check owns that).
+			const math::Vector3 balanceUp = _tuning.rampRiding ? groundNormal : worldUp;
+			const float tiltDeg = std::acos(std::clamp(up.Dot(balanceUp), -1.0f, 1.0f)) * 57.2957795f;
+			if (tiltDeg > 55.0f && !(_tuning.rampRiding && airborneNow))
 				TriggerCrash("lost balance", hSpeed);
 		}
 
@@ -1619,7 +1747,10 @@ namespace HexEngine
 				recentMax = std::max(recentMax, s);
 			_speedWindow[_speedWindowIdx] = hSpeed;
 			_speedWindowIdx = (_speedWindowIdx + 1) % kSpeedWindow;
-			if (_playerControlled && !_crashed && _remountGrace <= 0.0f && _input.brake < 0.01f && !_input.handbrake &&
+			// Ramp riding: climbing a ramp (or flying off one) sheds horizontal speed
+			// to gravity, not to a wall - no impact crash on steep ground or in the air.
+			const bool rampExempt = _tuning.rampRiding && (airborneNow || groundNormal.y < 0.9f || vel.y > 0.5f || _airborneTime > 0.0f);
+			if (_playerControlled && !_crashed && _remountGrace <= 0.0f && _input.brake < 0.01f && !_input.handbrake && !rampExempt &&
 				recentMax > _tuning.crashSpeed && hSpeed < recentMax * (1.0f - _tuning.crashSpeedLoss))
 			{
 				if (_tuning.debug)
@@ -1643,17 +1774,21 @@ namespace HexEngine
 					// Brake: decelerate along travel.
 					applyForceAtPoint(fwdGround * (-_input.brake * _tuning.brakeAccel * _mods.brake * _wetBrakeFactor * mass), com);
 				}
-				else if (_forwardSpeed > -_tuning.reverseSpeed)
+				else if (_forwardSpeed > -std::min(_tuning.reverseSpeed, maxSpeed * 0.35f))
 				{
-					// Reverse (slower than forward).
-					applyForceAtPoint(fwdGround * (-_input.brake * _tuning.driveAccel * 0.5f * mass), com);
+					// Reverse - capped well below forward speed. It used to push at half
+					// the drive accel, but the chassis rubs the road at the AVERAGE of its
+					// low friction and the ground's (PhysX's default combine), ~2.7 m/s^2
+					// on 0.5 ground: half of a bike's 6 was ~0.3 m/s^2 net, so a bike
+					// nosed into a tree or a wall couldn't back away from it.
+					applyForceAtPoint(fwdGround * (-_input.brake * _tuning.driveAccel * _mods.accel * mass), com);
 				}
 			}
 
 			// Handbrake: the locked rear wheel scrubs speed (a bit softer than the
 			// main brakes) as well as loosening grip below. It used to ONLY relax
 			// lateral grip, so on a straight it did nothing you could feel.
-			if (_input.handbrake && std::fabs(_forwardSpeed) > 0.3f)
+			if (_input.handbrake && std::fabs(_forwardSpeed) > 0.3f && _airTime <= 0.0f)
 			{
 				const float dir = _forwardSpeed > 0.0f ? -1.0f : 1.0f;
 				applyForceAtPoint(fwdGround * (dir * _tuning.brakeAccel * 0.7f * _mods.brake * _wetBrakeFactor * mass), com);
@@ -1681,7 +1816,16 @@ namespace HexEngine
 			math::Vector3 heading(fwd.x, 0.0f, fwd.z);
 			float measuredYawRate = 0.0f;   // rad/s about world +Y
 			bool rateValid = false;
-			if (heading.LengthSquared() > 1e-6f)
+			// Pitched steeply (nose up a quarter pipe or down a drop) the flat
+			// heading shrinks to nothing and its angle swings wildly frame to frame:
+			// a "yaw rate" read from it is noise, and torquing against that noise
+			// spun the bike round. Below ~0.3 (fwd within ~17 deg of vertical)
+			// steering pauses and the rate is re-seeded once the nose comes down.
+			if (heading.LengthSquared() < 0.09f)
+			{
+				_hasPrevHeading = false;
+			}
+			else
 			{
 				heading.Normalize();
 				if (_hasPrevHeading)
@@ -1692,7 +1836,9 @@ namespace HexEngine
 					// A bike can't yaw at 6 rad/s (~340 deg/s): a jump that big is a
 					// teleport/respawn, not motion - skip this step rather than
 					// "correcting" it with a huge torque kick.
-					rateValid = std::fabs(measuredYawRate) < 6.0f;
+					rateValid = std::fabs(measuredYawRate) < (rampAir ? 10.0f : 6.0f);
+					if (rateValid && airborneNow)
+						_airSpinDegrees += measuredYawRate * dt * 57.2957795f;
 				}
 				_prevHeading = heading;
 				_hasPrevHeading = true;
@@ -1704,7 +1850,14 @@ namespace HexEngine
 				const float steerDir = (_forwardSpeed >= -0.3f) ? 1.0f : -1.0f;
 				const float speedAbs = std::fabs(_forwardSpeed);
 				const float rateFromRadius = speedAbs / std::max(_tuning.minTurnRadius, 0.1f);
-				const float rateMag = std::clamp(rateFromRadius, _tuning.standYawRate * kDegToRad, _tuning.maxYawRate * kDegToRad);
+				float rateMag = std::clamp(rateFromRadius, _tuning.standYawRate * kDegToRad, _tuning.maxYawRate * kDegToRad);
+				if (rampAir && _airborneTime > 0.1f)
+				{
+					// Spins (180 / 360) off a ramp, eased in over ~0.2 s so a steer
+					// held through the lip doesn't whip the bike round on take-off.
+					const float spinIn = std::clamp((_airborneTime - 0.1f) / 0.2f, 0.0f, 1.0f);
+					rateMag = std::lerp(rateMag, _tuning.airSpinRate * kDegToRad, spinIn);
+				}
 				const float targetYawRate = _input.steer * steerDir * _tuning.forwardSign * rateMag;
 				_body->ApplyTorque(up * ((targetYawRate - measuredYawRate) * _tuning.steer * mass));
 			}
@@ -1713,10 +1866,36 @@ namespace HexEngine
 		// Upright + lean: proportional torque toward a target up-vector. The
 		// heavy angular damping above turns this pure-P controller into a
 		// stable spring, so the bike banks into turns and never topples.
-		math::Vector3 targetGroundUp = math::Vector3::Lerp(worldUp, groundNormal, 0.5f);
+		float groundFollow = 0.5f;
+		if (_tuning.rampRiding && contact && !airborneNow)
+			groundFollow = 0.5f + 0.5f * std::clamp((0.97f - groundNormal.y) / 0.3f, 0.0f, 1.0f);   // steep: hug the ramp
+		math::Vector3 targetGroundUp = math::Vector3::Lerp(worldUp, groundNormal, groundFollow);
+		if (rampAir && _airborneTime > 0.15f)
+		{
+			// Nose follows the flight path: up the face, round at the top, down
+			// again. Only the part of the velocity in the bike's own pitch plane
+			// counts: after a spin the bike travels sideways and the full velocity
+			// crossed with `right` collapsed to a near-random axis (the upright
+			// torque then flung the bike about). Faded in, and skipped when the
+			// in-plane speed is too small to give a direction.
+			const math::Vector3 velPlane = vel - right * vel.Dot(right);
+			const float planeSpeed = velPlane.Length();
+			if (planeSpeed > 2.5f && planeSpeed > 0.6f * vel.Length())
+			{
+				math::Vector3 a = (velPlane / planeSpeed).Cross(right);
+				if (a.Dot(up) < 0.0f)
+					a = -a;
+				if (a.LengthSquared() > 1e-4f)
+				{
+					a.Normalize();
+					const float follow = std::clamp((_airborneTime - 0.15f) / 0.2f, 0.0f, 1.0f);
+					targetGroundUp = math::Vector3::Lerp(targetGroundUp, a, follow);
+				}
+			}
+		}
 		if (targetGroundUp.LengthSquared() > 1e-5f)
 			targetGroundUp.Normalize();
-		const float leanRoll = _input.steer * _tuning.lean * speedFactor;
+		const float leanRoll = rampAir ? 0.0f : _input.steer * _tuning.lean * speedFactor;
 		const math::Quaternion leanQ = math::Quaternion::CreateFromAxisAngle(fwd, leanRoll);
 		math::Vector3 targetUp = math::Vector3::Transform(targetGroundUp, leanQ);
 		const math::Vector3 uprightAxis = up.Cross(targetUp); // ~sin(angle) * rotation axis

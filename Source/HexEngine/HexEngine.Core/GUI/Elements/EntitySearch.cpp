@@ -49,7 +49,7 @@ namespace HexEngine
 						0,
 						_size.x,
 						_size.y,
-						hovered ? renderer->_style.button_hover : math::Color(HEX_RGBA_TO_FLOAT4(70, 80, 95, 255)));
+						hovered ? renderer->_style.button_hover : Palette::Selection);
 				}
 
 				renderer->PrintText(
@@ -101,7 +101,7 @@ namespace HexEngine
 	{
 		const int32_t editHeight = std::min(kSearchBarHeight, std::max(16, size.y));
 		_edit = new LineEdit(this, Point(0, 0), Point(size.x - kPickButtonWidth - 4, editHeight), label);
-		_edit->SetIcon(ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), math::Color(HEX_RGBA_TO_FLOAT4(180, 180, 180, 255)));
+		_edit->SetIcon(ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), Palette::TextMuted);
 		_edit->SetOnInputFn(std::bind(&EntitySearch::OnSearchTextChanged, this, std::placeholders::_1, std::placeholders::_2));
 		_edit->SetDoesCallbackWaitForReturn(false);
 
@@ -413,7 +413,7 @@ namespace HexEngine
 
 		if (_pickMode)
 		{
-			_pickButton->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(76, 175, 80, 255)));
+			_pickButton->SetHighlightOverride(Palette::Success);
 		}
 		else
 		{

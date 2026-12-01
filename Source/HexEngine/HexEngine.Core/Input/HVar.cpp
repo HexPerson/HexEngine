@@ -20,7 +20,7 @@ namespace HexEngine
 		CommandManager::UnlockVars();
 	}
 
-	HVar::Type HVar::GetType()
+	HVar::Type HVar::GetType() const
 	{
 		return _type;
 	}

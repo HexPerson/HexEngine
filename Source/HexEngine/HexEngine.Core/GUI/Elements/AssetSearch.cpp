@@ -81,7 +81,7 @@ namespace HexEngine
 						0,
 						_size.x,
 						_size.y,
-						hovered ? renderer->_style.button_hover : math::Color(HEX_RGBA_TO_FLOAT4(70, 80, 95, 255)));
+						hovered ? renderer->_style.button_hover : Palette::Selection);
 				}
 
 				if (result.preview != nullptr)
@@ -101,7 +101,7 @@ namespace HexEngine
 						(_size.y - kRowIconSize) / 2,
 						kRowIconSize,
 						kRowIconSize,
-						math::Color(HEX_RGBA_TO_FLOAT4(60, 60, 60, 255)));
+						Palette::Surface5);
 				}
 
 				const int32_t textX = kRowPaddingX + kRowIconSize + 8;
@@ -124,7 +124,7 @@ namespace HexEngine
 					(uint8_t)Style::FontSize::Tiny,
 					textX,
 					textTop + 14,
-					math::Color(HEX_RGBA_TO_FLOAT4(150, 150, 150, 255)),
+					Palette::TextMuted,
 					FontAlign::None,
 					result.assetPath.wstring());
 
@@ -172,7 +172,7 @@ namespace HexEngine
 	{
 		const int32_t editHeight = std::min(kSearchBarHeight, std::max(16, size.y));
 		_edit = new LineEdit(this, Point(0, 0), Point(size.x, editHeight), label);
-		_edit->SetIcon(ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), math::Color(HEX_RGBA_TO_FLOAT4(180, 180, 180, 255)));
+		_edit->SetIcon(ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), Palette::TextMuted);
 		_edit->SetOnInputFn(std::bind(&AssetSearch::OnSearchTextChanged, this, std::placeholders::_1, std::placeholders::_2));
 		_edit->SetOnDoubleClickFn([this](LineEdit*, const std::wstring&)
 			{
@@ -309,7 +309,7 @@ namespace HexEngine
 		const int32_t previewY = previewAreaY + (previewAreaH - previewSize) / 2;
 
 		//renderer->FillQuad(abs.x, previewAreaY, _size.x, previewAreaH, math::Color(HEX_RGBA_TO_FLOAT4(24, 24, 24, 255)));
-		renderer->FillQuad(previewX - 1, previewY - 1, previewSize + 2, previewSize + 2, math::Color(HEX_RGBA_TO_FLOAT4(40, 40, 40, 255)));
+		renderer->FillQuad(previewX - 1, previewY - 1, previewSize + 2, previewSize + 2, Palette::Line);
 		renderer->FillTexturedQuad(_selectedResult.preview, previewX, previewY, previewSize, previewSize, math::Color(1, 1, 1, 1));
 	}
 

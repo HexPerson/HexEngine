@@ -60,5 +60,11 @@ namespace HexEngine
 		static bool ResetToBaseline(const std::shared_ptr<Scene>& scene, std::string* error = nullptr);
 
 		static bool ReadHeader(const fs::path& path, json& header);
+
+		// True while Load / ResetToBaseline write saved component data back into
+		// the scene. Components whose serialised data mixes AUTHORED tuning with
+		// runtime state can skip the tuning (a save made before a tuning change
+		// must not bring the old values back).
+		static bool IsRestoring();
 	};
 }

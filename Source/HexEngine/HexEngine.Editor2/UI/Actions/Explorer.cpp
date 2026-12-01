@@ -51,13 +51,13 @@ namespace HexEditor
 			switch (level)
 			{
 			case HexEngine::LogLevel::Debug:
-				return math::Color(HEX_RGBA_TO_FLOAT4(150, 150, 155, 255));
+				return HexEngine::Palette::TextMuted;
 			case HexEngine::LogLevel::Info:
 				return renderer->_style.text_regular;
 			case HexEngine::LogLevel::Warn:
-				return math::Color(HEX_RGBA_TO_FLOAT4(245, 190, 82, 255));
+				return HexEngine::Palette::Warning;
 			case HexEngine::LogLevel::Crit:
-				return math::Color(HEX_RGBA_TO_FLOAT4(232, 92, 92, 255));
+				return HexEngine::Palette::Danger;
 			}
 
 			return renderer->_style.text_regular;
@@ -226,19 +226,24 @@ namespace HexEditor
 		_assetsTab = _tab->AddTab(L"Assets");
 		_logTab = _tab->AddTab(L"Log");
 
-		_fileSearchBar = new HexEngine::LineEdit(_tab, HexEngine::Point(10, 20), HexEngine::Point(_tab->GetSize().x - 20, 20), L"");
+		// Controls sit just under the tab header; the asset / log views below them.
+		const int32_t barY = HexEngine::g_pEnv->GetUIManager().GetRenderer()->_style.tab_height + 6;
+		const int32_t viewY = barY + 26;
+		const int32_t viewH = std::max(40, _tab->GetSize().y - viewY - 10);
+
+		_fileSearchBar = new HexEngine::LineEdit(_tab, HexEngine::Point(10, barY), HexEngine::Point(_tab->GetSize().x - 20, 20), L"");
 		_fileSearchBar->SetIcon(HexEngine::ITexture2D::Create(L"EngineData.Textures/UI/magnifying_glass.png"), math::Color(1, 1, 1, 1));
 		_fileSearchBar->SetOnInputFn(std::bind(&Explorer::OnEnterSearchText, this, std::placeholders::_2));
 		_fileSearchBar->SetDoesCallbackWaitForReturn(false);
 
-		_assetExplorer = new AssetExplorer(_tab, HexEngine::Point(10, 50), HexEngine::Point(_tab->GetSize().x - 20, _tab->GetSize().y - 60));
+		_assetExplorer = new AssetExplorer(_tab, HexEngine::Point(10, viewY), HexEngine::Point(_tab->GetSize().x - 20, viewH));
 
-		_showDebugCheckbox = new HexEngine::Checkbox(_tab, HexEngine::Point(10, 20), HexEngine::Point(95, 20), L"Debug", &_showDebugLogs);
-		_showInfoCheckbox = new HexEngine::Checkbox(_tab, HexEngine::Point(110, 20), HexEngine::Point(95, 20), L"Info", &_showInfoLogs);
-		_showWarnCheckbox = new HexEngine::Checkbox(_tab, HexEngine::Point(210, 20), HexEngine::Point(95, 20), L"Warn", &_showWarnLogs);
-		_showCritCheckbox = new HexEngine::Checkbox(_tab, HexEngine::Point(310, 20), HexEngine::Point(110, 20), L"Critical", &_showCritLogs);
+		_showDebugCheckbox = new HexEngine::Checkbox(_tab, HexEngine::Point(10, barY), HexEngine::Point(95, 20), L"Debug", &_showDebugLogs);
+		_showInfoCheckbox = new HexEngine::Checkbox(_tab, HexEngine::Point(110, barY), HexEngine::Point(95, 20), L"Info", &_showInfoLogs);
+		_showWarnCheckbox = new HexEngine::Checkbox(_tab, HexEngine::Point(210, barY), HexEngine::Point(95, 20), L"Warn", &_showWarnLogs);
+		_showCritCheckbox = new HexEngine::Checkbox(_tab, HexEngine::Point(310, barY), HexEngine::Point(110, 20), L"Critical", &_showCritLogs);
 
-		_logView = new LogScrollView(_tab, HexEngine::Point(10, 50), HexEngine::Point(_tab->GetSize().x - 20, _tab->GetSize().y - 60));
+		_logView = new LogScrollView(_tab, HexEngine::Point(10, viewY), HexEngine::Point(_tab->GetSize().x - 20, viewH));
 		_logView->SetVerbosityFilter(_showDebugLogs, _showInfoLogs, _showWarnLogs, _showCritLogs);
 
 		const auto onFilterChanged = [this](HexEngine::Checkbox*, bool) {

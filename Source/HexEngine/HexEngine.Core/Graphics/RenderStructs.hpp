@@ -502,15 +502,11 @@ namespace HexEngine
 		// intensity, y = lens-dirt intensity, z = ghost dispersal, w = streak
 		// intensity.
 		math::Vector4 _lensParams;
-		// GI ambient-ownership compose (structural GI fix): x = flat-ambient
-		// hand-off [0..1] - the deferred pass drops this fraction of the legacy
-		// albedo*ambientLight fill so the GI composite owns that part of the
-		// ambient budget instead of stacking on top of it; y = GI-occlusion
-		// strength applied to the remaining flat ambient + the IBL sky diffuse
-		// (darkens where the voxel field says sky is blocked - darkening is
-		// what survives auto-exposure); z = 1 when the GI blurred-AO texture
-		// is bound at t22 for this view (main camera only - it is main-view
-		// screen space, capture faces must not sample it); w reserved.
+		// GI ambient ownership: x = flat-ambient hand-off [0..1] - the deferred
+		// pass drops this fraction of the legacy albedo*ambientLight fill (1
+		// while DDGI owns indirect diffuse, whose probes carry that light).
+		// yzw unused (were the retired voxel GI's occlusion terms); kept so the
+		// cbuffer layout doesn't move.
 		math::Vector4 _giComposeParams;
 		// Transparent-surface atmosphere: x = froxel fog volume bound (t24),
 		// y = AP volume bound (t21), z = froxel far depth (m), w = AP max

@@ -87,6 +87,10 @@ private:
 	BayRef ReserveDestinationBay(RoutineAgentComponent* agent, const RoutineTaskSpec& task, HexEngine::Entity* car, const math::Vector3& destination);
 	// The bay a parked car stands in (claiming its driveway bay on first use).
 	BayRef GetCarBay(HexEngine::Entity* car);
+	// Nearest free bay that no vehicle is physically standing in (occupancy is
+	// claimed lazily, so a car parked since the scene / save loaded may not be
+	// registered yet - it is registered here when found). -1 = none.
+	int32_t FindClearBay(ParkingLotComponent* lot, const math::Vector3& nearPoint, const std::string& carName);
 	void ReleaseCarBay(const std::string& carName);
 	void PlaceCarInBay(HexEngine::Entity* car, const BayRef& bay);
 	// The spawned car an agent without one of its own parked earlier (reused).

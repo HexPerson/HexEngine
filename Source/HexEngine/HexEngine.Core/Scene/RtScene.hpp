@@ -79,7 +79,16 @@ namespace HexEngine
 
 		/** Build/refresh for this frame. Returns true when traceable. */
 		bool Update(Scene* scene, const math::Vector3& cameraPosition);
-		bool IsReady() const { return _tlasNodeCount > 0 && _instanceCount > 0; }
+		// Traceable only when every buffer exists and holds ALL its data: a
+		// buffer that failed to (re)allocate reads as zeros on the GPU, and
+		// zeroed nodes send the traversal round in circles (GPU hang).
+		bool IsReady() const
+		{
+			return _tlasNodeCount > 0 && _instanceCount > 0 &&
+				_tlasBuffer != nullptr && _instanceBuffer != nullptr && _blasNodeBuffer != nullptr && _triBuffer != nullptr &&
+				_tlasCapacity >= _tlasNodeCount && _instanceCapacity >= _instanceCount &&
+				_uploadedNodes == static_cast<uint32_t>(_blasNodes.size()) && _uploadedTris == static_cast<uint32_t>(_tris.size());
+		}
 
 		/** Bind t20-t23 for a compute / pixel pass. */
 		void BindCS(ID3D11DeviceContext* context) const;
@@ -145,12 +154,19 @@ namespace HexEngine
 			const BlasEntry* blas = nullptr;
 			float bmin[3] = {};
 			float bmax[3] = {};
+			uint32_t flags = 0;     // GpuInstance::flags (kInstanceWindSway)
 		};
+
+		// GpuInstance::flags bits (mirrored in RtCommon.shader).
+		// The material sways in the wind (windSwayParams.w): the rasterised
+		// surface moves away from the static BVH copy, so short-range queries
+		// (RTAO) must not treat the BVH copy as an occluder.
+		static constexpr uint32_t kInstanceWindSway = 1u;
 
 		bool BuildBlas(const BlasKey& key, BlasEntry& entry);
 		// ownerKey (entity index + 1) lands in GpuInstance::pad: a local light
 		// skips its own fixture's instance in shadow rays (DDGITrace).
-		void FillInstance(const math::Matrix& world, const BlasEntry& blas, GpuInstance& out, float bmin[3], float bmax[3], uint32_t ownerKey) const;
+		void FillInstance(const math::Matrix& world, const BlasEntry& blas, GpuInstance& out, float bmin[3], float bmax[3], uint32_t ownerKey, uint32_t flags) const;
 		bool Refit(Scene* scene);
 		void UploadTlas();
 		const TexturePixels* GetTexturePixels(const Material* material, bool emission);

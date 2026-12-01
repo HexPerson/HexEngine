@@ -8,6 +8,7 @@
 #include <sstream>
 #include <unordered_set>
 #include <HexEngine.Core/Entity/Component/DayNightCycleComponent.hpp>
+#include <HexEngine.Core/Entity/Component/DrivableComponent.hpp>
 #include <HexEngine.Core/Entity/Component/NavigationComponent.hpp>
 #include <HexEngine.Core/Entity/Component/SkeletalAnimationComponent.hpp>
 #include <HexEngine.Core/Entity/Component/StaticMeshComponent.hpp>
@@ -587,6 +588,14 @@ void CityRoutineSystemComponent::Update(float frameTime)
 	}
 	_lastSimulationHour = simulationHour;
 
+	// Paused game (a menu, the sleep screen): no game time passes, so nothing may
+	// move - and the agent states can't run at all. They start a walk on their
+	// first frame in a state ("StateTimer <= frameTime"); with frameTime 0 and the
+	// timer stuck at 0 that test held every frame, and every walking agent re-ran
+	// FindPath each frame (~200 failed paths a second behind the main menu).
+	if (frameTime <= 0.0f)
+		return;
+
 	SweepDriverlessVehicles(frameTime);
 	UpdateAgents(frameTime, simulationHour);
 }
@@ -856,7 +865,11 @@ void CityRoutineSystemComponent::UpdateAgentState(RoutineAgentComponent* agent, 
 			nav->ClearPath();
 		}
 
-		SetAgentHidden(agent->GetEntity(), true);
+		// Drive visibly from the driver's seat; hidden only for a model with no
+		// known seat.
+		auto* driven = vehicleEntity->GetComponent<TrafficVehicleComponent>();
+		if (driven == nullptr || !driven->SetDriver(agent->GetEntity()))
+			SetAgentHidden(agent->GetEntity(), true);
 		agent->SetExecutionState(RoutineExecutionState::DriveToDestinationParking);
 		agent->SetStateTimer(0.0f);
 		break;
@@ -907,8 +920,9 @@ void CityRoutineSystemComponent::UpdateAgentState(RoutineAgentComponent* agent, 
 			// at the parking spot it left, so anything locating the person (the
 			// game's map markers, interaction, proximity) points at an empty car
 			// park. Only re-placed after a real move to keep transform churn low.
+			// (A seated driver is placed by the car itself, after it moves.)
 			const math::Vector3 agentPos = agent->GetEntity()->GetWorldTM().Translation();
-			if ((vehiclePos - agentPos).LengthSquared() > 1.0f)
+			if (vehicle->GetDriverName() != agent->GetEntity()->GetName() && (vehiclePos - agentPos).LengthSquared() > 1.0f)
 				agent->GetEntity()->ForcePosition(vehiclePos);
 			if (_vehicleStuckSeconds > 0.0f && motion.vehicleStillSeconds > _vehicleStuckSeconds)
 			{
@@ -922,6 +936,7 @@ void CityRoutineSystemComponent::UpdateAgentState(RoutineAgentComponent* agent, 
 		if (vehicle->ConsumeRouteEndReachedEvent())
 		{
 			const std::string agentName = agent->GetEntity()->GetName();
+			vehicle->SetDriver(nullptr);
 			math::Vector3 exitPosition = vehicleEntity->GetPosition();	// root entity: local == world; the world TM lags a ForcePosition
 			auto tripIt = _tripBays.find(agentName);
 			ParkingLotComponent* lot = tripIt != _tripBays.end() ? ResolveLot(tripIt->second.lot) : nullptr;
@@ -1793,7 +1808,35 @@ void CityRoutineSystemComponent::UpdateLocomotionAnimation(RoutineAgentComponent
 		state.requestedClip = -1;
 		return;
 	}
-	// Riding a bus/train: carried, not walking.
+	// Sitting in a vehicle: a seat on a bus/train, or driving a car.
+	if (clips.sitIdle >= 0)
+	{
+		bool seated = false;
+		auto* scene = entity->GetScene();
+		if (agent->GetTransitPhase() == RoutineAgentComponent::TransitPhase::Riding && !agent->GetTransitVehicleName().empty())
+		{
+			auto* ve = scene != nullptr ? scene->GetEntityByName(agent->GetTransitVehicleName()) : nullptr;
+			auto* tv = ve != nullptr ? ve->GetComponent<TransitVehicleComponent>() : nullptr;
+			seated = tv != nullptr && tv->IsPassengerSeated(entity->GetName());
+		}
+		else if (!agent->GetCurrentVehicleEntityName().empty())
+		{
+			auto* ve = scene != nullptr ? scene->GetEntityByName(agent->GetCurrentVehicleEntityName()) : nullptr;
+			auto* car = ve != nullptr ? ve->GetComponent<TrafficVehicleComponent>() : nullptr;
+			seated = car != nullptr && car->GetDriverName() == entity->GetName();
+		}
+		if (seated)
+		{
+			state.lastPosition = pos;
+			state.hasLastPosition = true;
+			state.smoothedSpeed = 0.0f;
+			if ((int32_t)skel->GetTargetAnimationIndex() != clips.sitIdle)
+				skel->BlendToAnimationIndex((uint32_t)clips.sitIdle);
+			state.requestedClip = clips.sitIdle;
+			return;
+		}
+	}
+	// Riding a bus/train standing: carried, not walking.
 	if (agent->GetTransitPhase() == RoutineAgentComponent::TransitPhase::Riding)
 	{
 		state.lastPosition = pos;
@@ -2717,7 +2760,7 @@ CityRoutineSystemComponent::BayRef CityRoutineSystemComponent::ReserveDestinatio
 			math::Vector3 nearPoint = destination;
 			if (auto it = _ownedCars.find(carName); it != _ownedCars.end())
 				nearPoint = it->second.homePosition;
-			const int32_t bay = lot->FindFreeBay(nearPoint);
+			const int32_t bay = FindClearBay(lot, nearPoint, carName);
 			if (bay >= 0 && lot->Reserve(bay, carName))
 				return BayRef{ lot->GetEntity()->GetName(), bay };
 		}
@@ -2741,7 +2784,7 @@ CityRoutineSystemComponent::BayRef CityRoutineSystemComponent::ReserveDestinatio
 	}
 	if (best != nullptr)
 	{
-		const int32_t bay = best->FindFreeBay(destination);
+		const int32_t bay = FindClearBay(best, destination, carName);
 		if (bay >= 0 && best->Reserve(bay, carName))
 			return BayRef{ best->GetEntity()->GetName(), bay };
 	}
@@ -2781,6 +2824,67 @@ CityRoutineSystemComponent::BayRef CityRoutineSystemComponent::GetCarBay(HexEngi
 		}
 	}
 	return {};
+}
+
+int32_t CityRoutineSystemComponent::FindClearBay(ParkingLotComponent* lot, const math::Vector3& nearPoint, const std::string& carName)
+{
+	if (lot == nullptr || !lot->IsEnabled() || GetEntity() == nullptr || GetEntity()->GetScene() == nullptr)
+		return -1;
+	HexEngine::Scene* scene = GetEntity()->GetScene();
+
+	// Everything that can stand in a bay: city cars (owned, spawned, traffic) and
+	// the player's vehicles. Root positions (local == world, current after a
+	// ForcePosition).
+	struct Standing { HexEngine::Entity* entity; math::Vector3 pos; bool cityCar; };
+	std::vector<Standing> standing;
+	{
+		std::vector<TrafficVehicleComponent*> cars;
+		scene->GetComponents<TrafficVehicleComponent>(cars);
+		for (auto* c : cars)
+			if (c != nullptr && c->GetEntity() != nullptr && !c->GetEntity()->IsPendingDeletion() && c->GetEntity()->GetName() != carName)
+				standing.push_back({ c->GetEntity(), c->GetEntity()->GetWorldTM().Translation(), true });
+		std::vector<HexEngine::DrivableComponent*> rides;
+		scene->GetComponents<HexEngine::DrivableComponent>(rides);
+		for (auto* d : rides)
+			if (d != nullptr && d->GetEntity() != nullptr && !d->GetEntity()->IsPendingDeletion())
+				standing.push_back({ d->GetEntity(), d->GetEntity()->GetWorldTM().Translation(), false });
+	}
+
+	int32_t best = -1;
+	float bestDist = 0.0f;
+	for (int32_t i = 0; i < lot->GetBayCount(); ++i)
+	{
+		if (!lot->IsBayFree(i))
+			continue;
+		math::Vector3 bayPos, nose;
+		if (!lot->GetBay(i, bayPos, nose))
+			continue;
+		const Standing* blocker = nullptr;
+		for (const auto& s : standing)
+		{
+			const math::Vector3 d = s.pos - bayPos;
+			if (d.x * d.x + d.z * d.z < 2.2f * 2.2f && std::fabs(d.y) < 2.5f)
+			{
+				blocker = &s;
+				break;
+			}
+		}
+		if (blocker != nullptr)
+		{
+			// A city car parked here without a claim (placed in the scene, or
+			// restored from a save): give it the bay so nobody else is sent in.
+			if (blocker->cityCar && _carBays.find(blocker->entity->GetName()) == _carBays.end() && lot->Reserve(i, blocker->entity->GetName()))
+				_carBays[blocker->entity->GetName()] = BayRef{ lot->GetEntity()->GetName(), i };
+			continue;
+		}
+		const float d = (bayPos - nearPoint).LengthSquared();
+		if (best < 0 || d < bestDist)
+		{
+			best = i;
+			bestDist = d;
+		}
+	}
+	return best;
 }
 
 void CityRoutineSystemComponent::ReleaseCarBay(const std::string& carName)

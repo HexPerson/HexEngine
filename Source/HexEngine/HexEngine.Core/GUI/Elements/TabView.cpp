@@ -29,37 +29,18 @@ namespace HexEngine
 
 	void TabView::Render(GuiRenderer* renderer, uint32_t w, uint32_t h)
 	{
-		const auto& pos = GetAbsolutePosition();		
+		const auto& pos = GetAbsolutePosition();
+		const auto& style = renderer->_style;
+		const int32_t header = style.tab_height;
 
-		renderer->FillQuad(pos.x, pos.y + renderer->_style.tab_height, _size.x, _size.y - renderer->_style.tab_height, renderer->_style.tabview_back);
-		renderer->Frame(pos.x, pos.y + renderer->_style.tab_height, _size.x, _size.y - renderer->_style.tab_height, 1, renderer->_style.tabview_border);
+		// Header strip: a sunken band the idle tabs sit in. Empty space to the
+		// right of the last tab shares the strip colour.
+		renderer->FillQuad(pos.x, pos.y, _size.x, header, style.tabview_tab_back);
 
-		int32_t x = pos.x;
-		uint32_t idx = 0;
-
-		/*for (auto& item : _items)
-		{
-			int32_t width, height;
-			style.font->MeasureText((int32_t)Style::FontSize::Small, item->_label, width, height);
-
-			if (_currentIndex == idx)
-			{
-				renderer->FillQuad(x, pos.y, width + 10, HeaderSize, style.tabview_tab_highlight);
-				renderer->Frame(x, pos.y, width + 10, HeaderSize, 1, style.tabview_border);
-
-				renderer->PrintText(style.font, (uint8_t)Style::FontSize::Small, x + (width / 2) + 5, pos.y + HeaderSize / 2, style.tabview_text_highlight, FontAlign::CentreUD | FontAlign::CentreLR, item->_label);
-			}
-			else
-			{
-				renderer->FillQuad(x, pos.y, width + 10, HeaderSize, style.tabview_tab_back);
-				renderer->Frame(x, pos.y, width + 10, HeaderSize, 1, style.tabview_border);
-
-				renderer->PrintText(style.font, (uint8_t)Style::FontSize::Small, x + (width / 2) + 5, pos.y + HeaderSize / 2, style.text_regular, FontAlign::CentreUD | FontAlign::CentreLR, item->_label);
-			}
-
-			++idx;
-			x += width + 10;
-		}*/
+		// Body. Its frame starts on the strip's last row, so the strip gets a
+		// bottom edge; the active tab paints over that row and opens into the body.
+		renderer->FillQuad(pos.x, pos.y + header, _size.x, _size.y - header, style.tabview_back);
+		renderer->Frame(pos.x, pos.y + header - 1, _size.x, _size.y - header + 1, 1, style.tabview_border);
 	}
 
 	int32_t TabView::GetCurrentTabIndex() const

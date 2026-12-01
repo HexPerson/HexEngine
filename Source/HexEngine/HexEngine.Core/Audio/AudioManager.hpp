@@ -44,6 +44,15 @@ namespace HexEngine
 
 		void SetReverb(dx::AUDIO_ENGINE_REVERB reverb);
 
+		// WORLD volume: every positional or looping sound (ambience, traffic,
+		// weather, engines) is scaled by it; 2D one-shots (UI) and MusicStream are
+		// not. Fades to the target over ~0.6 s, or jumps when immediate.
+		void SetWorldVolume(float target, bool immediate = false);
+		float GetWorldVolume() const { return _worldVolume; }
+
+		// The DirectXTK engine, for voices the manager does not own (MusicStream).
+		dx::AudioEngine* GetEngine() const { return _engine; }
+
 		// Underwater muffle (underwater S5). 0 = in air, 1 = listener fully
 		// submerged; smoothed in Update() from Scene::IsUnderwater(listener).
 		float GetUnderwaterBlend() const { return _underwaterBlend; }
@@ -60,6 +69,30 @@ namespace HexEngine
 		float _underwaterAppliedBlend = -1.0f; // last blend pushed to the engine/instances
 
 		std::vector<std::weak_ptr<SoundEffect>> _createdSounds;
+
+		// World volume (appended: keeps the old layout for modules built against it).
+		void MarkWorldSound(const std::shared_ptr<SoundEffect>& effect);
+		void ApplyWorldVolume();
+		float _worldVolume = 1.0f;
+		float _worldTarget = 1.0f;
+		std::vector<std::weak_ptr<SoundEffect>> _worldSounds;
+
+		// 2D playback voice for a sound (see SoundEffect::_instance2D).
+		dx::SoundEffectInstance* Prepare2D(const std::shared_ptr<SoundEffect>& effect);
+
+		// Room reverb (appended): the space around the listener is probed with a
+		// few static-only rays and classed outdoors / alley / small room .. large
+		// hall; the reverb parameters blend toward that class's I3DL2 preset.
+		void InitRoomReverb();
+		void UpdateRoomReverb(const math::Vector3& listenerPosition);
+		static constexpr int32_t kRoomClasses = 7;
+		XAUDIO2FX_REVERB_PARAMETERS _roomPresets[kRoomClasses] = {};
+		XAUDIO2FX_REVERB_PARAMETERS _roomCurrent = {};
+		int32_t _roomTarget = 0;
+		int32_t _roomCandidate = 0;
+		int32_t _roomCandidateHits = 0;
+		float _roomProbeTimer = 0.0f;
+		bool _roomReverbReady = false;
 		
 	};
 }

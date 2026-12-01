@@ -3,6 +3,7 @@
 #include "../HexEngine.Core/HexEngine.hpp"
 #include "../HexEngine.Core/FileSystem/AssetPackage.hpp"
 #include "../HexEngine.Core/Entity/Component/PlayerStartComponent.hpp"
+#include "Splash.hpp"
 
 //HVar* HexEngine::g_hvars = nullptr;
 //HCommand* HexEngine::g_commands = nullptr;
@@ -113,6 +114,12 @@ int WinMain(
 			SetCurrentDirectoryW(fs::path(exePath).parent_path().wstring().c_str());
 	}
 
+	// Intro splash: plays in its own topmost window on its own thread while the
+	// engine and game load underneath it. Launcher only - the editor's play mode
+	// never goes through here. -nosplash skips it.
+	if (!Splash::IsDisabledByCommandLine())
+		Splash::Start();
+
 	// Get the desktop resolution
 	int screenWidth, screenheight;
 	HexEngine::Window::GetDesktopResolution(screenWidth, screenheight);
@@ -134,6 +141,8 @@ int WinMain(
 	//
 	if (HexEngine::Game3DEnvironment::Create(environmentOpts) == nullptr)
 	{
+		Splash::Close(nullptr);
+
 		HexEngine::Window::Destroy(mainWindow);
 
 		HexEngine::DestroyEnvironment();
@@ -155,6 +164,11 @@ int WinMain(
 		HexEngine::g_pEnv->AddGameExtension(pGameExtension);
 		pGameExtension->OnRegisterClasses();
 		pGameExtension->OnLoadGameWorld();
+
+		// The world is loaded; let the intro finish (or be skipped) before the
+		// game starts proper, so its menu / music don't begin under the splash.
+		// The splash itself stays up until the first frames have presented.
+		Splash::WaitUntilDone(mainWindow->GetHandle());
 
 		// Spawn the player at the scene's Player Start (if any) before
 		// OnCreateGame, mirroring the editor's GameIntegrator::RunGame. We move
@@ -186,6 +200,13 @@ int WinMain(
 	// Rebuild the PVS after game launch
 	HexEngine::g_pEnv->_sceneManager->GetCurrentScene()->ForceRebuildPVS();
 
+	// No game extension: nothing waited on the splash above.
+	Splash::WaitUntilDone(mainWindow->GetHandle());
+
+	// Keep the splash over the game window until it has presented a couple of
+	// frames, so revealing it doesn't flash an unpainted window.
+	int framesUntilSplashCloses = 2;
+
 	//g_pEnv->_inputSystem->EnableRawInput(true);
 
 	// Now that everything is created, enter the game loop
@@ -193,7 +214,12 @@ int WinMain(
 	while (HexEngine::g_pEnv->IsRunning())
 	{
 		HexEngine::g_pEnv->Run();
+
+		if (framesUntilSplashCloses > 0 && --framesUntilSplashCloses == 0)
+			Splash::Close(mainWindow->GetHandle());
 	}
+
+	Splash::Close(nullptr);
 
 	pGameExtension->OnStopGame();
 	HexEngine::g_pEnv->SetGameRunning(false);

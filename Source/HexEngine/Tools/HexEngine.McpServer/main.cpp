@@ -118,7 +118,7 @@ namespace
 		props["smoothness"] = Num("0..1.");
 		props["transparent"] = Bool("Alpha-blended (uses diffuseColour alpha / the opacity texture).");
 		props["isWater"] = Bool("Water shading.");
-		props["affectsGI"] = Bool("Contributes to voxel GI (default true).");
+		props["affectsGI"] = Bool("Contributes to GI - the ray-traced DDGI probes (default true).");
 		props["emissiveAffectsGI"] = Bool("Emission lights the GI (default true).");
 		props["receivesSnow"] = Bool("Snow accumulates on it (up-facing ground).");
 		props["cullMode"] = json{ {"type", "string"}, {"enum", json::array({ "back", "front", "none" })}, {"description", "\"none\" = two-sided."} };
@@ -221,7 +221,7 @@ namespace
 		v.push_back({ "describe_component_type", "Catalogue entry for a component type WITHOUT adding it: every serialised field with its type, default value and (where known) enum/flag names, range, units and description. Use before add_component / create_entity to know what to set.",
 			Obj(json{ {"component", Str("Registered component class name (see hex_list_component_types).")} }, { "component" }) });
 		v.push_back({ "list_cvars", "List console variables (render / GI / fog / post / weather / gameplay settings; saved with the scene) with type, value, min, max and description. Filter matches name or description, case-insensitive.",
-			Obj(json{ {"filter", Str("Substring of the name or description, e.g. \"fog\" or \"r_gi\".")}, {"offset", Int("Skip this many matches.")},
+			Obj(json{ {"filter", Str("Substring of the name or description, e.g. \"fog\" or \"r_ddgi\".")}, {"offset", Int("Skip this many matches.")},
 				{"limit", Int("Max results (<= 2000, default 200).")}, {"details", Bool("Include description/min/max (default true).")} }) });
 		v.push_back({ "get_cvars", "Read specific console variables (typed values + range).",
 			Obj(json{ {"names", json{ {"type", "array"}, {"items", json{ {"type", "string"} }}, {"minItems", 1}, {"description", "Exact cvar names."} }} }, { "names" }) });

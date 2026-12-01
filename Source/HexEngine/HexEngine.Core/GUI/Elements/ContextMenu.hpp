@@ -8,6 +8,8 @@ namespace HexEngine
 	using ContextClickFn = std::function<void(const std::wstring&)>;
 	struct ContextRoot;
 
+	// Item names may carry a shortcut after a tab (L"Save\tCtrl+S"); it is drawn
+	// right-aligned and muted. An item named "-" is a divider line.
 	struct ContextItem
 	{
 		ContextItem(const std::wstring& itemName, ContextClickFn itemClickFn) :
@@ -56,11 +58,14 @@ namespace HexEngine
 
 	private:
 		void RenderRoot(ContextRoot* root, GuiRenderer* renderer, int32_t x, int32_t y);
+		int32_t GetRootWidth(const ContextRoot* root) const;
+		static int32_t GetRootHeight(const ContextRoot* root);
 
 	private:
 		ContextRoot* _root = nullptr;
 		ContextItem* _hovering = nullptr;
 		bool _didInitialHover = false;
+		bool _mouseOverPanel = false;	// over any open panel (rows, padding, dividers)
 		std::shared_ptr<ITexture2D> _triangle;
 
 	public:

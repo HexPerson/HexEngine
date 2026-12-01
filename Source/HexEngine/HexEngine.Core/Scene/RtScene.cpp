@@ -1,5 +1,6 @@
 #include "RtScene.hpp"
 #include "../HexEngine.hpp"
+#include "../Physics/RayMath.hpp"
 #include "../Entity/Component/SkeletalAnimationComponent.hpp"
 #include "../Entity/Component/StaticMeshComponent.hpp"
 #include "../Graphics/Material.hpp"
@@ -206,7 +207,7 @@ namespace HexEngine
 	HVar r_rtRadius("r_rtRadius", "Ray tracing scene radius around the camera (m) - instances beyond are not traceable", 300.0f, 32.0f, 4000.0f);
 	HVar r_rtBlasBudget("r_rtBlasBudget", "Max triangles of new BLAS built per frame (spreads first-load cost)", 400000, 1000, 50000000);
 	HVar r_rtDynamic("r_rtDynamic", "Include moving / dynamic-layer meshes (vehicles, props) in the ray tracing scene; their transforms are refit every frame", true, false, true);
-	HVar r_rtRespectGiExclude("r_rtRespectGiExclude", "Skip meshes flagged ExcludeFromGI in the ray tracing scene (off: that flag is a voxel-GI workaround for movers)", false, false, true);
+	HVar r_rtRespectGiExclude("r_rtRespectGiExclude", "Skip meshes flagged ExcludeFromGI in the ray tracing scene (off: the flag only stops movers from triggering rebuilds)", false, false, true);
 	HVar r_rtRebuildSeconds("r_rtRebuildSeconds", "Full instance-tree rebuild interval (picks up spawned / despawned meshes); transforms refit every frame in between", 2.0f, 0.1f, 60.0f);
 
 	RtScene::~RtScene()
@@ -345,6 +346,11 @@ namespace HexEngine
 			const math::Vector3 p0(verts[i0]._position.x, verts[i0]._position.y, verts[i0]._position.z);
 			math::Vector3 p1(verts[i1]._position.x, verts[i1]._position.y, verts[i1]._position.z);
 			math::Vector3 p2(verts[i2]._position.x, verts[i2]._position.y, verts[i2]._position.z);
+			// Non-finite vertices would poison the BVH bounds (and the SAH binning).
+			if (!RayMath::IsFinite(p0.x) || !RayMath::IsFinite(p0.y) || !RayMath::IsFinite(p0.z) ||
+				!RayMath::IsFinite(p1.x) || !RayMath::IsFinite(p1.y) || !RayMath::IsFinite(p1.z) ||
+				!RayMath::IsFinite(p2.x) || !RayMath::IsFinite(p2.y) || !RayMath::IsFinite(p2.z))
+				continue;
 			math::Vector3 e1 = p1 - p0;
 			math::Vector3 e2 = p2 - p0;
 			math::Vector3 flat = e1.Cross(e2);
@@ -478,7 +484,7 @@ namespace HexEngine
 		}
 	}
 
-	void RtScene::FillInstance(const math::Matrix& world, const BlasEntry& b, GpuInstance& gi, float bmin[3], float bmax[3], uint32_t ownerKey) const
+	void RtScene::FillInstance(const math::Matrix& world, const BlasEntry& b, GpuInstance& gi, float bmin[3], float bmax[3], uint32_t ownerKey, uint32_t flags) const
 	{
 		math::Matrix inv;
 		world.Invert(inv);
@@ -489,7 +495,7 @@ namespace HexEngine
 		gi.worldToObject[8] = inv._13; gi.worldToObject[9] = inv._23; gi.worldToObject[10] = inv._33; gi.worldToObject[11] = inv._43;
 		gi.blasNodeOffset = b.nodeOffset;
 		gi.blasTriOffset = b.triOffset;
-		gi.flags = 0;
+		gi.flags = flags;
 		gi.pad = ownerKey;
 		math::Vector3 mn(1e30f, 1e30f, 1e30f);
 		math::Vector3 mx(-1e30f, -1e30f, -1e30f);
@@ -535,8 +541,17 @@ namespace HexEngine
 			const uint64_t version = entity->GetTransformVersion();
 			if (version == li.transformVersion)
 				continue;
+			// A physics blow-up can leave a mover with a NaN pose: rebuild (which
+			// leaves it out) rather than refit a NaN box into the TLAS.
+			{
+				const math::Matrix& w = entity->GetWorldTM();
+				for (int r = 0; r < 4; ++r)
+					for (int c = 0; c < 4; ++c)
+						if (!RayMath::IsFinite(w.m[r][c]))
+							return false;
+			}
 			li.transformVersion = version;
-			FillInstance(entity->GetWorldTM(), *li.blas, _instancesCpu[i], li.bmin, li.bmax, li.entity.index + 1u);
+			FillInstance(entity->GetWorldTM(), *li.blas, _instancesCpu[i], li.bmin, li.bmax, li.entity.index + 1u, li.flags);
 			changed = true;
 		}
 		if (!changed)
@@ -659,10 +674,20 @@ namespace HexEngine
 				if (!ok)
 					continue;
 			}
+			{
+				const math::Matrix& w = entity->GetWorldTM();
+				bool finite = true;
+				for (int r = 0; r < 4 && finite; ++r)
+					for (int c = 0; c < 4 && finite; ++c)
+						finite = RayMath::IsFinite(w.m[r][c]);
+				if (!finite)
+					continue;   // NaN pose (physics blow-up): not traceable this rebuild
+			}
 			LiveInstance li;
 			li.entity = entity->GetId();
 			li.transformVersion = entity->GetTransformVersion();
 			li.blas = &entry;
+			li.flags = (material != nullptr && material->_properties.windSwayParams.w > 0.5f) ? kInstanceWindSway : 0u;
 			live.push_back(li);
 			worlds.push_back(entity->GetWorldTM());
 		}
@@ -671,7 +696,7 @@ namespace HexEngine
 		std::vector<BuildPrim> prims(live.size());
 		for (size_t i = 0; i < live.size(); ++i)
 		{
-			FillInstance(worlds[i], *live[i].blas, instances[i], live[i].bmin, live[i].bmax, live[i].entity.index + 1u);
+			FillInstance(worlds[i], *live[i].blas, instances[i], live[i].bmin, live[i].bmax, live[i].entity.index + 1u, live[i].flags);
 			BuildPrim& p = prims[i];
 			std::memcpy(p.bmin, live[i].bmin, sizeof(p.bmin));
 			std::memcpy(p.bmax, live[i].bmax, sizeof(p.bmax));

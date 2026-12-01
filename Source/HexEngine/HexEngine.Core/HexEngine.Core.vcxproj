@@ -311,6 +311,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
   <ItemGroup>
     <ClInclude Include="Audio\AudioManager.hpp" />
     <ClInclude Include="Audio\SoundEffect.hpp" />
+    <ClInclude Include="Audio\MusicStream.hpp" />
     <ClInclude Include="Entity\Component\InstancedStaticMeshComponent.hpp" />
     <ClInclude Include="Entity\Component\NavigationComponent.hpp" />
     <ClInclude Include="Entity\Component\NetworkComponent.hpp" />
@@ -357,6 +358,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClInclude Include="GUI\Elements\MaterialDialog.hpp" />
     <ClInclude Include="GUI\Elements\MaterialGraphDialog.hpp" />
     <ClInclude Include="GUI\Elements\ParticleEffectDialog.hpp" />
+    <ClInclude Include="GUI\Elements\ConfirmDialog.hpp" />
     <ClInclude Include="GUI\Elements\MessageBox.hpp" />
     <ClInclude Include="GUI\Elements\AssetSearch.hpp" />
     <ClInclude Include="GUI\Elements\QuestionDialog.hpp" />
@@ -374,7 +376,6 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClInclude Include="Graphics\IconService.hpp" />
     <ClInclude Include="Graphics\IParticleSystem.hpp" />
     <ClInclude Include="Graphics\ISSAOProvider.hpp" />
-    <ClInclude Include="Graphics\DiffuseGIAOProvider.hpp" />
     <ClInclude Include="Graphics\AtmosphereLUTs.hpp" />
     <ClInclude Include="Graphics\VolumetricScattering.hpp" />
     <ClInclude Include="Steam\ISteamworksProvider.hpp" />
@@ -412,6 +413,9 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClInclude Include="GUI\Elements\MenuBar.hpp" />
     <ClInclude Include="GUI\Elements\Point.hpp" />
     <ClInclude Include="GUI\Elements\ScrollView.hpp" />
+    <ClInclude Include="GUI\Elements\SearchPopup.hpp" />
+    <ClInclude Include="GUI\Elements\UiDraw.hpp" />
+    <ClInclude Include="GUI\Elements\Palette.hpp" />
     <ClInclude Include="GUI\Elements\Style.hpp" />
     <ClInclude Include="GUI\Elements\TabItem.hpp" />
     <ClInclude Include="GUI\Elements\TabView.hpp" />
@@ -541,7 +545,6 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClInclude Include="Reflection\GUID.hpp" />
     <ClInclude Include="Reflection\IObject.hpp" />
     <ClInclude Include="Required.hpp" />
-    <ClInclude Include="Scene\DiffuseGI.hpp" />
     <ClInclude Include="Scene\DDGI.hpp" />
     <ClInclude Include="Scene\RtScene.hpp" />
     <ClInclude Include="Graphics\GpuProfiler.hpp" />
@@ -571,6 +574,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
   <ItemGroup>
     <ClCompile Include="Audio\AudioManager.cpp" />
     <ClCompile Include="Audio\SoundEffect.cpp" />
+    <ClCompile Include="Audio\MusicStream.cpp" />
     <ClCompile Include="Entity\Component\InstancedStaticMeshComponent.cpp" />
     <ClCompile Include="Entity\Component\NavigationComponent.cpp" />
     <ClCompile Include="Entity\Component\NetworkComponent.cpp" />
@@ -613,6 +617,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClCompile Include="GUI\Elements\MaterialDialog.cpp" />
     <ClCompile Include="GUI\Elements\MaterialGraphDialog.cpp" />
     <ClCompile Include="GUI\Elements\ParticleEffectDialog.cpp" />
+    <ClCompile Include="GUI\Elements\ConfirmDialog.cpp" />
     <ClCompile Include="GUI\Elements\MessageBox.cpp" />
     <ClCompile Include="GUI\Elements\AssetSearch.cpp" />
     <ClCompile Include="GUI\Elements\QuestionDialog.cpp" />
@@ -651,6 +656,7 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClCompile Include="GUI\Elements\MenuBar.cpp" />
     <ClCompile Include="GUI\Elements\Point.cpp" />
     <ClCompile Include="GUI\Elements\ScrollView.cpp" />
+    <ClCompile Include="GUI\Elements\SearchPopup.cpp" />
     <ClCompile Include="GUI\Elements\Style.cpp" />
     <ClCompile Include="GUI\Elements\TabItem.cpp" />
     <ClCompile Include="GUI\Elements\TabView.cpp" />
@@ -742,11 +748,9 @@ xcopy "$(ProjectDir)*.h" "$(SolutionDir)..\..\Include\$(TargetName)\*.h" /s /y</
     <ClCompile Include="Math\Bezier.cpp" />
     <ClCompile Include="Math\FloatMath.cpp" />
     <ClCompile Include="Graphics\IInputLayout.cpp" />
-    <ClCompile Include="Scene\DiffuseGI.cpp" />
     <ClCompile Include="Scene\DDGI.cpp" />
     <ClCompile Include="Scene\RtScene.cpp" />
     <ClCompile Include="Graphics\GpuProfiler.cpp" />
-    <ClCompile Include="Graphics\DiffuseGIAOProvider.cpp" />
     <ClCompile Include="Graphics\AtmosphereLUTs.cpp" />
     <ClCompile Include="Graphics\VolumetricScattering.cpp" />
     <ClCompile Include="Scene\GpuVisibilityCulling.cpp" />

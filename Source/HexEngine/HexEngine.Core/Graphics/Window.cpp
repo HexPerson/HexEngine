@@ -46,8 +46,17 @@ namespace HexEngine
 		wcex.cbWndExtra = sizeof(LONG_PTR);
 		wcex.hInstance = HINST_THISCOMPONENT;
 		wcex.hCursor = LoadCursor(NULL, IDC_ARROW);
-		wcex.hIcon = 0;
-		wcex.hIconSm = 0;
+		// The host EXE's application icon (resource 1, which Common/HexVersion.rc
+		// puts in every HexEngine EXE - the editor, the launcher and each game
+		// copied from it), so the title bar, taskbar and Alt-Tab match Explorer.
+		// Null if the EXE has none: Windows then falls back to its default icon.
+		{
+			HINSTANCE exeModule = GetModuleHandleW(nullptr);
+			wcex.hIcon = (HICON)LoadImageW(exeModule, MAKEINTRESOURCEW(1), IMAGE_ICON,
+				GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR | LR_SHARED);
+			wcex.hIconSm = (HICON)LoadImageW(exeModule, MAKEINTRESOURCEW(1), IMAGE_ICON,
+				GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR | LR_SHARED);
+		}
 		wcex.lpszClassName = "HexEngine";
 		wcex.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
 		wcex.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC | CS_DBLCLKS;

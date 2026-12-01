@@ -1,7 +1,6 @@
 #include "VolumetricScattering.hpp"
 #include "../HexEngine.hpp"
 #include "../Scene/SceneRenderer.hpp"
-#include "../Scene/DiffuseGI.hpp"
 #include "../Scene/DDGI.hpp"
 #include "GpuProfiler.hpp"
 #include "IGraphicsDevice.hpp"
@@ -102,14 +101,6 @@ namespace HexEngine
 			// PRE-multiplied by strength on the CPU; shader adds
 			// .rgb * extinction to the scatter radiance. .w unused.
 			math::Vector4 fogAmbient;
-			// DiffuseGI clip placement for the voxel-glow path (clips 0..2,
-			// finest first). xyz = clip world center, w = extent (half-size;
-			// 0 marks the clip invalid/absent).
-			math::Vector4 giClipCenterExtent[3];
-			// .x = voxel-glow path active (1 = the emissive glow samples the
-			// GI radiance field at t18..t20, 0 = legacy screen-space gbuffer
-			// taps). .yzw unused.
-			math::Vector4 giGlowParams;
 		};
 
 		struct IntegrateParamsCB
@@ -534,37 +525,16 @@ namespace HexEngine
 			scatterCB.pointShadowSlotPerForward[i] = math::Vector4((float)slot, 0.0f, 0.0f, 0.0f);
 		}
 		scatterCB.pointShadowParams = math::Vector4(pointShadowBiasMetres, (float)shadowedPointCount, 0.0f, 0.0f);
-		// GI voxel-radiance glow: hand the density CS the three nearest GI
-		// clips' placement so froxels can sample the voxel light field at
-		// their world position (emissive is baked into that field as an
-		// undiluted max source term). When the clips exist this REPLACES the
-		// screen-space gbuffer taps, which aliased through the coarse froxel
-		// grid and lost off-screen/occluded emitters.
-		bool giGlowActive = false;
-		if (g_pEnv->_sceneRenderer != nullptr)
-		{
-			if (auto* gi = g_pEnv->_sceneRenderer->GetDiffuseGI(); gi != nullptr)
-			{
-				for (uint32_t c = 0u; c < 3u; ++c)
-				{
-					scatterCB.giClipCenterExtent[c] = gi->GetClipCenterExtent(c);
-					if (scatterCB.giClipCenterExtent[c].w > 0.0f)
-						giGlowActive = true;
-				}
-			}
-		}
-		scatterCB.giGlowParams = math::Vector4(giGlowActive ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
-		// Emissive injection needs a source: the GI voxel field (preferred)
-		// or, failing that, both gbuffer SRVs for the screen-space fallback -
-		// force strength to 0 when neither is available so the shader's gate
-		// skips the whole path.
+		// Emissive injection samples the gbuffer in screen space - force
+		// strength to 0 when either SRV is missing so the shader's gate skips
+		// the whole path.
 		const bool emissiveValid = gbufferDiffuse != nullptr && gbufferPosition != nullptr;
 		// .z carries "clustered fog active" - a spare lane reused rather than
 		// a cbuffer layout change (see the append-only note in RenderStructs).
 		const bool clusteredFog = _clActive && _clLightsSrv != nullptr &&
 			_clCountsSrv != nullptr && _clListsSrv != nullptr;
 		scatterCB.emissiveParams = math::Vector4(
-			(emissiveValid || giGlowActive) ? std::max(0.0f, emissiveStrength) : 0.0f,
+			emissiveValid ? std::max(0.0f, emissiveStrength) : 0.0f,
 			std::max(0.01f, emissiveRangeMetres), clusteredFog ? 1.0f : 0.0f,
 			std::max(0.0f, r_volumetricLocalScatter._val.f32));
 		// Premultiply ambient colour by strength so the shader's per-froxel
@@ -833,29 +803,6 @@ namespace HexEngine
 					// t23: point-light shadow atlas (tile matrices at t16[16+]).
 					ID3D11ShaderResourceView* t22t23[2] = { _clAreaTexturesSrv, _clPointAtlasSrv };
 					context->CSSetShaderResources(22, 2, t22t23);
-				}
-
-				// t17 = GI blurred voxel AO: the density CS occludes the fog
-				// AMBIENT term where the voxel field says the froxel column is
-				// enclosed (g_giComposeParams.z gates the sample; null-safe).
-				// t18..t20 = GI voxel radiance clips 0..2 for the world-space
-				// emissive/GI glow (g_giGlowParams.x gates; null-safe).
-				{
-					ID3D11ShaderResourceView* giSrvs[4] = {};
-					if (g_pEnv->_sceneRenderer != nullptr)
-					{
-						if (auto* gi = g_pEnv->_sceneRenderer->GetDiffuseGI(); gi != nullptr)
-						{
-							if (auto* aoTex = gi->GetBlurredAOTexture(); aoTex != nullptr)
-								giSrvs[0] = reinterpret_cast<ID3D11ShaderResourceView*>(aoTex->GetNativeShaderView());
-							// The voxel field is not updated while DDGI owns GI -
-							// don't glow from a frozen field.
-							const bool voxelLive = g_pEnv->_sceneRenderer->GetDDGI() == nullptr || !g_pEnv->_sceneRenderer->GetDDGI()->IsActive();
-							for (uint32_t c = 0u; c < 3u && voxelLive; ++c)
-								giSrvs[1u + c] = gi->GetClipRadianceSrv(c);
-						}
-					}
-					context->CSSetShaderResources(17, 4, giSrvs);
 				}
 
 				// t21 = cloud shadow map + b4 = CloudConstants (S6): the sun

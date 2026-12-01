@@ -18,5 +18,44 @@
     <ClCompile Include="WinMain.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Splash.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="resource.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Splash.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Splash.rc">
+      <Filter>Resource Files</Filter>
+    </ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Text Include="media\README.txt">
+      <Filter>Resource Files</Filter>
+    </Text>
+    <None Include="media\hex_engine_intro_clean_16x9.mp4">
+      <Filter>Resource Files</Filter>
+    </None>
+    <None Include="media\hex_engine_intro_clean_21x9.mp4">
+      <Filter>Resource Files</Filter>
+    </None>
+    <None Include="media\hex_engine_intro_clean_9x16.mp4">
+      <Filter>Resource Files</Filter>
+    </None>
+    <Image Include="media\preview_16x9.png">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="media\preview_21x9.png">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="media\preview_9x16.png">
+      <Filter>Resource Files</Filter>
+    </Image>
   </ItemGroup>
 </Project>

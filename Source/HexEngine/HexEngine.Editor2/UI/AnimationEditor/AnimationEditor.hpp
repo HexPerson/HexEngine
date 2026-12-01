@@ -22,25 +22,25 @@ namespace HexEditor
 
 	namespace AnimEditorColours
 	{
-		inline const math::Color Background		= math::Color(HEX_RGBA_TO_FLOAT4(30, 32, 36, 255));
-		inline const math::Color Panel			= math::Color(HEX_RGBA_TO_FLOAT4(38, 41, 46, 255));
-		inline const math::Color PanelBorder	= math::Color(HEX_RGBA_TO_FLOAT4(60, 64, 72, 255));
-		inline const math::Color Row			= math::Color(HEX_RGBA_TO_FLOAT4(44, 47, 53, 255));
-		inline const math::Color RowAlt			= math::Color(HEX_RGBA_TO_FLOAT4(40, 43, 48, 255));
-		inline const math::Color Selection		= math::Color(HEX_RGBA_TO_FLOAT4(70, 110, 170, 255));
-		inline const math::Color Text			= math::Color(HEX_RGBA_TO_FLOAT4(210, 212, 216, 255));
-		inline const math::Color TextDim		= math::Color(HEX_RGBA_TO_FLOAT4(130, 134, 140, 255));
-		inline const math::Color Key			= math::Color(HEX_RGBA_TO_FLOAT4(220, 200, 120, 255));
-		inline const math::Color KeySelected	= math::Color(HEX_RGBA_TO_FLOAT4(255, 140, 40, 255));
-		inline const math::Color Playhead		= math::Color(HEX_RGBA_TO_FLOAT4(230, 70, 60, 255));
-		inline const math::Color Bone			= math::Color(HEX_RGBA_TO_FLOAT4(200, 200, 205, 255));
-		inline const math::Color BoneHover		= math::Color(HEX_RGBA_TO_FLOAT4(150, 210, 255, 255));
-		inline const math::Color BoneSelected	= math::Color(HEX_RGBA_TO_FLOAT4(255, 170, 40, 255));
-		inline const math::Color AxisX			= math::Color(HEX_RGBA_TO_FLOAT4(230, 70, 70, 255));
-		inline const math::Color AxisY			= math::Color(HEX_RGBA_TO_FLOAT4(90, 210, 90, 255));
-		inline const math::Color AxisZ			= math::Color(HEX_RGBA_TO_FLOAT4(80, 130, 240, 255));
-		inline const math::Color Highlight		= math::Color(HEX_RGBA_TO_FLOAT4(255, 230, 90, 255));
-		inline const math::Color Unkeyed		= math::Color(HEX_RGBA_TO_FLOAT4(240, 120, 60, 255));
+		inline const math::Color Background		= HexEngine::Palette::Surface1;
+		inline const math::Color Panel			= HexEngine::Palette::Surface2;
+		inline const math::Color PanelBorder	= HexEngine::Palette::Line;
+		inline const math::Color Row			= HexEngine::Palette::Surface3;
+		inline const math::Color RowAlt			= HexEngine::Palette::Rgb(21, 32, 46);
+		inline const math::Color Selection		= HexEngine::Palette::Selection;
+		inline const math::Color Text			= HexEngine::Palette::TextPrimary;
+		inline const math::Color TextDim		= HexEngine::Palette::TextMuted;
+		inline const math::Color Key			= HexEngine::Palette::Accent;
+		inline const math::Color KeySelected	= HexEngine::Palette::Orange;
+		inline const math::Color Playhead		= HexEngine::Palette::Danger;
+		inline const math::Color Bone			= HexEngine::Palette::Rgb(196, 206, 218);
+		inline const math::Color BoneHover		= HexEngine::Palette::AccentBright;
+		inline const math::Color BoneSelected	= HexEngine::Palette::Warning;
+		inline const math::Color AxisX			= HexEngine::Palette::AxisX;
+		inline const math::Color AxisY			= HexEngine::Palette::AxisY;
+		inline const math::Color AxisZ			= HexEngine::Palette::AxisZ;
+		inline const math::Color Highlight		= HexEngine::Palette::Warning;
+		inline const math::Color Unkeyed		= HexEngine::Palette::Orange;
 	}
 
 	// Skeletal animation editor, hosted in a closable workspace tab next to the Scene

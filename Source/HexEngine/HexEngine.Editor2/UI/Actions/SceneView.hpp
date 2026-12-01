@@ -7,6 +7,8 @@
 
 namespace HexEngine
 {
+	class Dialog;
+	class Material;
 	class TabView;
 	class TabItem;
 	class Button;
@@ -38,6 +40,8 @@ namespace HexEditor
 			const std::function<void()>& onExitPrefab,
 			const std::function<bool()>& isPrefabMode);
 
+		virtual ~SceneView();
+
 		virtual bool OnInputEvent(HexEngine::InputEvent event, HexEngine::InputData* data) override;
 		virtual void Render(HexEngine::GuiRenderer* renderer, uint32_t w, uint32_t h) override;
 
@@ -49,6 +53,10 @@ namespace HexEditor
 
 		HexEngine::TabItem* AddWorkspaceTab(const std::wstring& label);
 		void SetActiveWorkspaceTab(HexEngine::TabItem* tab);
+
+		// Opens `material` in a full-size material graph workspace tab (or
+		// re-activates the tab already editing it). Returns the graph dialog.
+		HexEngine::Dialog* OpenMaterialGraphTab(const std::shared_ptr<HexEngine::Material>& material, const fs::path& path);
 		bool IsSceneTabActive() const;
 		bool IsMouseOverSceneViewport() const;
 		HexEngine::Point GetSceneViewportAbsolutePosition() const;
@@ -73,6 +81,13 @@ namespace HexEditor
 		// True when the highlight added a temporary InteractionComponent that
 		// must be removed again; false when the entity already had one.
 		bool _materialDragHighlightOwnsComponent = false;
+		struct MaterialGraphTab
+		{
+			std::weak_ptr<HexEngine::Material> material;
+			HexEngine::TabItem* tab = nullptr;
+			HexEngine::Dialog* dialog = nullptr;
+		};
+		std::vector<MaterialGraphTab> _materialGraphTabs;
 		HexEngine::TabView* _tabView = nullptr;
 		HexEngine::TabItem* _sceneTab = nullptr;
 		HexEngine::Button* _runButton = nullptr;

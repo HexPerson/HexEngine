@@ -26,6 +26,7 @@ namespace HexEngine
 
 		void OnNodeSelectionChanged(const std::string& nodeId);
 		void MarkDirty();
+		bool IsDirty() const { return _isDirty; }
 		void SetStatusText(const std::wstring& text, bool isError);
 
 	private:

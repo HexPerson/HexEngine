@@ -2049,7 +2049,7 @@ namespace HexEditor
 					[this](HexEngine::Button*) { Finish(UpdateSelected); return true; });
 				auto* updateAll = new HexEngine::Button(this, HexEngine::Point(kWidth - 132, kHeight - 38), HexEngine::Point(120, 24), L"Update all",
 					[this](HexEngine::Button*) { Finish(UpdateAll); return true; });
-				updateAll->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(30, 180, 90, 255)));
+				updateAll->SetHighlightOverride(HexEngine::Palette::SuccessStrong);
 			}
 
 			virtual bool OnInputEvent(HexEngine::InputEvent event, HexEngine::InputData* data) override

@@ -433,7 +433,7 @@ namespace HexEditor
 		if (_drag == DragKind::BoxSelect)
 		{
 			const int32_t x0 = std::min(_dragStart.x, _dragLast.x), y0 = std::min(_dragStart.y, _dragLast.y);
-			renderer->FillQuad(x0, y0, std::abs(_dragLast.x - _dragStart.x), std::abs(_dragLast.y - _dragStart.y), math::Color(0.3f, 0.5f, 0.9f, 0.18f));
+			renderer->FillQuad(x0, y0, std::abs(_dragLast.x - _dragStart.x), std::abs(_dragLast.y - _dragStart.y), HexEngine::Palette::AccentSoft);
 			renderer->Frame(x0, y0, std::abs(_dragLast.x - _dragStart.x), std::abs(_dragLast.y - _dragStart.y), 1, AnimEditorColours::Selection);
 		}
 	}

@@ -40,7 +40,7 @@ namespace HexEngine
 
 		if (_percentage > 0.0f)
 		{
-			renderer->FillQuad(_position.x + 12, _position.y + 62, (int32_t)((float)(_size.x - 24) * _percentage), 18, renderer->_style.win_highlight);
+			renderer->FillQuad(_position.x + 12, _position.y + 62, (int32_t)((float)(_size.x - 24) * _percentage), 18, renderer->_style.text_highlight);
 		}
 		
 		renderer->Frame(_position.x + 10, _position.y + 60, _size.x - 20, 20, 1, renderer->_style.win_border);

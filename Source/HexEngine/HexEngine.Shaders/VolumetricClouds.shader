@@ -159,6 +159,10 @@
 		// aliasing, narrow enough that near-sample shadowing stays local.
 		const float coneSpread = 0.15f;
 		float opticalDepth = 0.0f;
+		// Adaptive (g_cloudParams6.y): stop once the sun is fully blocked. At
+		// tau 7 the light left is exp(-7) = 0.1%, already under the shadow
+		// floor the caller clamps to, so marching on cannot change the pixel.
+		const float stopDepth = g_cloudParams6.y > 0.5f ? 7.0f / max(1e-4f, 0.012f * g_cloudParams1.x) : 3.4e38f;
 
 		[loop]
 		for (int i = 0; i < lightSteps; ++i)
@@ -169,6 +173,8 @@
 			const float3 p = samplePos + sunDir * t + kConeKernel[i % 6] * (coneSpread * t);
 			const float density = SampleCloudDensityTexImpl(g_shapeNoise, g_detailNoise, g_mirrorSampler, p, boundsMin, boundsMax, windOffset, i < 3 ? nearDetail : 0.0f);
 			opticalDepth += density * ds;
+			if (opticalDepth > stopDepth)
+				break;
 		}
 
 		// Physical per-metre extinction (see ShaderMain).
@@ -581,7 +587,13 @@
 			{
 				emptyRun = 0;
 				emptyDist = 0.0f;
-				const float sunTau = MarchToLightTau(samplePos, boundsMin, boundsMax, windOffset, sunDir, lightSteps, detailLod * lightDetailGate);
+				// Adaptive: a sample deep inside the cloud (little view transmittance
+				// left) is weighted by that transmittance, so it gets up to half the
+				// light steps; anything still clearly visible keeps them all.
+				int sampleLightSteps = lightSteps;
+				if (g_cloudParams6.y > 0.5f)
+					sampleLightSteps = max(4, (int)(lerp(0.5f, 1.0f, saturate(transmittance * 3.0f)) * (float)lightSteps + 0.5f));
+				const float sunTau = MarchToLightTau(samplePos, boundsMin, boundsMax, windOffset, sunDir, sampleLightSteps, detailLod * lightDetailGate);
 				const float rawLightTrans = exp(-sunTau);
 				const float lightTrans = max(g_cloudParams3.z, rawLightTrans);
 				const float shadowAmount = 1.0f - lightTrans;

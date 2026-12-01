@@ -36,8 +36,11 @@
 	// distance of the gathering pixel; 0 = none). Bound only while SSGI is on.
 	Texture2D g_ddgiSSGIHalf : register(t6);
 	// Screen-space AO (HBAO+, white = open) for the probe term; bound only
-	// while g_ddgiGround.z (strength) > 0.
+	// when the plugin rendered it this frame. g_ddgiGround.z = AO strength.
 	Texture2D g_ddgiAO : register(t7);
+	// Half-res ray-traced AO (DDGIRTAO + DDGISSGIBlur: r = open, a = eye
+	// distance), bound only while r_rtao is on and the BVH is complete.
+	Texture2D g_ddgiRTAO : register(t9);
 	// Sky SH (same texture and scale the probe trace uses for ray misses):
 	// the open-sky fallback beyond the probe volume.
 	Texture2D g_ddgiApplySkySH : register(t65);
@@ -74,6 +77,53 @@
 		return wsum > 1e-4f ? sum / wsum : 0.0f.xxx;
 	}
 
+	// Bilateral upsample of the half-res ray-traced AO: the same depth-aware
+	// weights as the SSGI upsample, so a wall's AO does not smear onto the
+	// floor in front of it. No usable neighbour = open.
+	float DdgiRTAOUpsample(float2 uv, float centerDist)
+	{
+		uint hw, hh;
+		g_ddgiRTAO.GetDimensions(hw, hh);
+		const float2 hp = uv * float2((float)hw, (float)hh) - 0.5f;
+		const int2 base = (int2)floor(hp);
+		const float2 f = hp - floor(hp);
+		const int2 maxCoord = int2((int)hw - 1, (int)hh - 1);
+		const float tolerance = 0.03f * centerDist + 0.05f;
+		float sum = 0.0f;
+		float wsum = 0.0f;
+		[unroll]
+		for (int k = 0; k < 4; ++k)
+		{
+			const int2 o = int2(k & 1, k >> 1);
+			const float4 s = g_ddgiRTAO.Load(int3(clamp(base + o, int2(0, 0), maxCoord), 0));
+			if (s.a <= 0.0f)
+				continue;
+			const float bw = (o.x != 0 ? f.x : 1.0f - f.x) * (o.y != 0 ? f.y : 1.0f - f.y);
+			const float dz = (s.a - centerDist) / tolerance;
+			const float w = (bw + 1e-3f) * exp(-dz * dz);
+			sum += s.r * w;
+			wsum += w;
+		}
+		return wsum > 1e-4f ? saturate(sum / wsum) : 1.0f;
+	}
+
+	// Combined AO (1 = open): HBAO+ and/or ray traced, whichever are bound.
+	// The darker wins - the BVH has no characters or skinned meshes, HBAO+
+	// has nothing off screen; min() keeps each one's strengths without
+	// double-darkening the contacts both see.
+	float DdgiAOOpen(float2 uv, float centerDist)
+	{
+		float open = 1.0f;
+		uint w0, h0, w1, h1;
+		g_ddgiAO.GetDimensions(w0, h0);
+		if (w0 > 0u)
+			open = saturate(g_ddgiAO.SampleLevel(g_pointSampler, uv, 0).r);
+		g_ddgiRTAO.GetDimensions(w1, h1);
+		if (w1 > 0u)
+			open = min(open, DdgiRTAOUpsample(uv, centerDist));
+		return open;
+	}
+
 	float4 ShaderMain(UIPixelInput input) : SV_Target
 	{
 		const float2 uv = input.texcoord;
@@ -92,6 +142,8 @@
 			return 0.0f.xxxx;
 		n *= rsqrt(nl);
 		const float3 toEye = normalize(g_eyePos.xyz - posWS.xyz);
+		const float eyeDist = max(length(posWS.xyz - g_eyePos.xyz), 1e-3f);
+		const float aoOpen = g_ddgiGround.z > 0.0001f ? DdgiAOOpen(uv, eyeDist) : 1.0f;
 
 		// Stochastic probe interpolation. Plain trilinear between probes 1 m
 		// apart turns real variation (probes nearer an opening see more sky
@@ -110,7 +162,6 @@
 		// on open walls and floors, where the lumps show.
 		if (jitterAmount > 0.0001f && g_ddgiGround.z > 0.0001f)
 		{
-			const float aoOpen = saturate(g_ddgiAO.SampleLevel(g_pointSampler, uv, 0).r);
 			jitterAmount *= smoothstep(0.80f, 0.97f, aoOpen);
 		}
 		if (jitterAmount > 0.0001f)
@@ -153,9 +204,9 @@
 		// Contact AO on the probe term only: the probes cannot resolve it,
 		// while SSGI below already gathers from the actual nearby surfaces.
 		if (g_ddgiGround.z > 0.0001f)
-			irradiance *= lerp(1.0f, saturate(g_ddgiAO.SampleLevel(g_pointSampler, uv, 0).r), saturate(g_ddgiGround.z));
+			irradiance *= lerp(1.0f, aoOpen, saturate(g_ddgiGround.z));
 		if (g_ddgiSSGI.x > 0.0001f)
-			irradiance += DdgiSSGIUpsample(uv, max(length(posWS.xyz - g_eyePos.xyz), 1e-3f)) * g_ddgiSSGI.x;
+			irradiance += DdgiSSGIUpsample(uv, eyeDist) * g_ddgiSSGI.x;
 		if (debugMode > 1.5f)
 			return float4(irradiance, 1.0f);
 

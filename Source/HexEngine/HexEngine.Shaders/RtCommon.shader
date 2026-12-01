@@ -65,6 +65,17 @@
 	};
 
 	static const float kRtNoHit = 1e30f;
+	// Hang guards. The traversals below trust the BVH; a stale or partly
+	// uploaded buffer (zeroed nodes point their children back at the root)
+	// made the stack oscillate forever and hung the GPU hard enough that the
+	// driver reset failed (0x116). These caps bound the work per ray no
+	// matter what the buffers hold. The CPU builder makes leaves of <= 4
+	// triangles / 2 instances (16 when a node cannot be split) and trees a
+	// few dozen levels deep, so honest data never reaches them.
+	static const uint kRtMaxBlasVisits = 512u;
+	static const uint kRtMaxTlasVisits = 256u;
+	static const uint kRtMaxLeafTris = 32u;
+	static const uint kRtMaxLeafInstances = 8u;
 
 	float RtSlab(float3 bmin, float3 bmax, float3 origin, float3 invDir, float tMax)
 	{
@@ -143,17 +154,20 @@
 		uint stack[32];
 		uint sp = 0;
 		stack[sp++] = 0;
+		uint visits = 0;
 		[loop]
-		while (sp > 0)
+		while (sp > 0 && visits < kRtMaxBlasVisits)
 		{
+			++visits;
 			const uint nodeIndex = stack[--sp];
 			const RtNode node = g_rtBlasNodes[inst.blasNodeOffset + nodeIndex];
 			if (RtSlab(node.bmin, node.bmax, o, invD, hit.t) >= kRtNoHit)
 				continue;
 			if (node.count > 0)
 			{
+				const uint leafCount = min(node.count, kRtMaxLeafTris);
 				[loop]
-				for (uint i = 0; i < node.count; ++i)
+				for (uint i = 0; i < leafCount; ++i)
 				{
 					const uint triIndex = inst.blasTriOffset + node.leftFirst + i;
 					float2 bary;
@@ -190,11 +204,17 @@
 		}
 	}
 
+	// RtInstance::flags bits (RtScene::kInstanceWindSway).
+	// 1: the material sways in the wind - the rasterised surface is displaced
+	//    from this static copy, so short-range queries (RTAO) skip it.
+	static const uint kRtInstanceWindSway = 1u;
+
 	// World-space ray, normalised dir. anyHit: stop at the first hit
 	// (shadow / visibility rays).
 	// skipKey != 0: ignore the instance whose pad (owner entity index + 1)
 	// equals it - a local light's own fixture (DDGI.cpp FixtureKey).
-	RtHit RtTraceSkip(float3 origin, float3 dir, float tMax, bool anyHit, uint skipKey)
+	// skipFlags: ignore instances with any of these RtInstance::flags bits.
+	RtHit RtTraceSkipFlags(float3 origin, float3 dir, float tMax, bool anyHit, uint skipKey, uint skipFlags)
 	{
 		RtHit hit;
 		hit.t = tMax;
@@ -206,21 +226,24 @@
 		uint stack[32];
 		uint sp = 0;
 		stack[sp++] = 0;
+		uint visits = 0;
 		[loop]
-		while (sp > 0)
+		while (sp > 0 && visits < kRtMaxTlasVisits)
 		{
+			++visits;
 			const uint nodeIndex = stack[--sp];
 			const RtNode node = g_rtTlasNodes[nodeIndex];
 			if (RtSlab(node.bmin, node.bmax, origin, invD, hit.t) >= kRtNoHit)
 				continue;
 			if (node.count > 0)
 			{
+				const uint leafCount = min(node.count, kRtMaxLeafInstances);
 				[loop]
-				for (uint i = 0; i < node.count; ++i)
+				for (uint i = 0; i < leafCount; ++i)
 				{
 					const uint instIndex = node.leftFirst + i;
 					const RtInstance inst = g_rtInstances[instIndex];
-					if (skipKey != 0u && inst.pad == skipKey)
+					if ((skipKey != 0u && inst.pad == skipKey) || (inst.flags & skipFlags) != 0u)
 						continue;
 					RtTraceBlas(inst, instIndex, RtToObjectPoint(inst, origin), RtToObjectDir(inst, dir), anyHit, hit);
 					if (anyHit && hit.instance != 0xffffffffu)
@@ -250,9 +273,14 @@
 		return hit;
 	}
 
+	RtHit RtTraceSkip(float3 origin, float3 dir, float tMax, bool anyHit, uint skipKey)
+	{
+		return RtTraceSkipFlags(origin, dir, tMax, anyHit, skipKey, 0u);
+	}
+
 	RtHit RtTrace(float3 origin, float3 dir, float tMax, bool anyHit)
 	{
-		return RtTraceSkip(origin, dir, tMax, anyHit, 0u);
+		return RtTraceSkipFlags(origin, dir, tMax, anyHit, 0u, 0u);
 	}
 
 	bool RtOccluded(float3 origin, float3 dir, float tMax)

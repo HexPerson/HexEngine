@@ -1,0 +1,11 @@
+// Splash screen media, embedded so the launcher exe is self-contained (the
+// exported game needs no extra files). Paths are relative to this file.
+#include "resource.h"
+
+IDR_SPLASH_VIDEO_16X9	RCDATA	"media\\hex_engine_intro_clean_16x9.mp4"
+IDR_SPLASH_VIDEO_21X9	RCDATA	"media\\hex_engine_intro_clean_21x9.mp4"
+IDR_SPLASH_VIDEO_9X16	RCDATA	"media\\hex_engine_intro_clean_9x16.mp4"
+
+IDR_SPLASH_IMAGE_16X9	RCDATA	"media\\preview_16x9.png"
+IDR_SPLASH_IMAGE_21X9	RCDATA	"media\\preview_21x9.png"
+IDR_SPLASH_IMAGE_9X16	RCDATA	"media\\preview_9x16.png"

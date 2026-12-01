@@ -23,7 +23,8 @@ namespace HexEngine
 
 	private:
 		ContextMenu* _context;
-		bool _hasAdjustedContextPosition = false;
+		int32_t _contextColumn = -1;	// label column / width the menu was last fitted to
+		int32_t _contextWidth = -1;
 		std::shared_ptr<ITexture2D> _arrowIcon;
 	};
 }

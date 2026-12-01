@@ -47,8 +47,18 @@ namespace HexEngine
 		int32_t _cachedLabelWidth = 0;
 		bool _doesCallbackWaitForReturn = true;
 		std::wstring _uneditableText;
+		bool _caretVisible = true;		// blink phase last drawn
+		bool _wasFieldHovered = false;	// hover state last drawn
 
 	protected:
+		// Fires the SetOnInputFn callback with the current value, for
+		// subclasses that commit text through their own input handling.
+		void NotifyInputCommitted()
+		{
+			if (_onInputFn)
+				_onInputFn(this, _value);
+		}
+
 		bool _hovering = false;
 	};
 }

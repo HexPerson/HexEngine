@@ -1,4 +1,5 @@
 #include "TrafficVehicleComponent.hpp"
+#include "RoutineAgentComponent.hpp"
 #include "VehicleComponent.hpp"
 #include <chrono>
 #include "TrafficLaneComponent.hpp"
@@ -1406,6 +1407,120 @@ float TrafficVehicleComponent::ComputeAvoidanceSpeed(const math::Vector3& curren
 	const float alpha = std::clamp((nearestAheadDistance - followDistance) / denom, 0.0f, 1.0f);
 	const float smoothed = alpha * alpha * (3.0f - 2.0f * alpha);
 	return maxSpeed * smoothed;
+}
+
+namespace
+{
+	// Steering-wheel centres of the kit's vehicle models (model space, metres),
+	// read from each SM_Vehicle_Land_<Model>.fbx. The driver's sitting-clip root
+	// goes kDriverFromWheel from it (probe-checked in a Sedan_01: hands on the
+	// wheel, head under the roof).
+	struct WheelEntry { const char* model; float x, y, z; };
+	const WheelEntry kSteeringWheels[] = {
+		{ "Ambulance", 0.43f, 1.33f, 1.33f }, { "Bus", 0.80f, 1.68f, 4.89f },
+		{ "Bus_Prison", 0.80f, 2.09f, 3.41f }, { "Bus_School", 0.80f, 2.08f, 3.41f },
+		{ "Farm_Truck", 0.54f, 1.27f, 0.43f }, { "Hatchback", 0.44f, 1.11f, 0.52f },
+		{ "Motorhome", 0.43f, 1.33f, 1.33f }, { "Muscle_01", 0.42f, 0.98f, 0.26f },
+		{ "Muscle_02", 0.46f, 1.01f, 0.50f }, { "PickupTruck", 0.41f, 1.29f, 0.92f },
+		{ "PickupTruck_Old", 0.54f, 1.24f, 0.42f }, { "Police", 0.43f, 0.95f, 0.51f },
+		{ "SUV", 0.44f, 1.16f, 0.44f }, { "Sedan_01", 0.40f, 0.88f, 0.60f },
+		{ "Sedan_02", 0.43f, 0.94f, 0.51f }, { "Sedan_EV", 0.42f, 0.92f, 0.56f },
+		{ "Sports", 0.42f, 0.88f, 0.19f }, { "Taxi", 0.43f, 0.95f, 0.51f },
+		{ "Truck", 0.62f, 1.85f, 2.89f }, { "Truck_Cargo", 0.62f, 1.85f, 2.89f },
+		{ "Truck_FireEngine", 0.62f, 1.85f, 2.89f }, { "Truck_Garbage", 0.62f, 1.85f, 2.89f },
+		{ "Truck_Heavy_01", 0.56f, 2.22f, 1.77f }, { "Truck_Heavy_02", 0.56f, 2.22f, 1.77f },
+		{ "Truck_Tanker", 0.62f, 1.85f, 2.89f }, { "Van", 0.43f, 1.33f, 1.33f },
+		{ "Van_Courier", 0.43f, 1.33f, 1.33f }, { "Van_News", 0.43f, 1.33f, 1.33f },
+	};
+	const math::Vector3 kDriverFromWheel(0.0f, -0.98f, -0.50f);
+}
+
+bool TrafficVehicleComponent::ResolveDriverSeat()
+{
+	if (_driverSeatState >= 0)
+		return _driverSeatState == 1;
+	_driverSeatState = 0;
+	// The model is named by its parts' mesh files: SM_Vehicle_Land_<Model>_<part>.hmesh.
+	const std::string prefix = "SM_Vehicle_Land_";
+	for (auto* child : GetEntity()->GetChildren())
+	{
+		auto* smc = child != nullptr ? child->GetComponent<HexEngine::StaticMeshComponent>() : nullptr;
+		auto mesh = smc != nullptr ? smc->GetMesh() : nullptr;
+		if (mesh == nullptr)
+			continue;
+		const std::string file = mesh->GetRelativePath().filename().string();
+		if (file.rfind(prefix, 0) != 0)
+			continue;
+		const std::string rest = file.substr(prefix.size());
+		const WheelEntry* best = nullptr;
+		for (const auto& w : kSteeringWheels)
+		{
+			const size_t n = strlen(w.model);
+			if (rest.size() > n && rest.compare(0, n, w.model) == 0 && rest[n] == '_' && (best == nullptr || n > strlen(best->model)))
+				best = &w;
+		}
+		if (best != nullptr)
+		{
+			_driverSeatLocal = math::Vector3(best->x, best->y, best->z) + kDriverFromWheel;
+			_driverSeatState = 1;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool TrafficVehicleComponent::HasDriverSeat()
+{
+	return ResolveDriverSeat();
+}
+
+bool TrafficVehicleComponent::SetDriver(HexEngine::Entity* driver)
+{
+	if (driver == nullptr)
+	{
+		_driverName.clear();
+		return true;
+	}
+	if (!ResolveDriverSeat())
+		return false;
+	_driverName = driver->GetName();
+	PlaceDriver();
+	return true;
+}
+
+void TrafficVehicleComponent::PlaceDriver()
+{
+	auto* scene = GetEntity()->GetScene();
+	auto* driver = scene != nullptr ? scene->GetEntityByName(_driverName) : nullptr;
+	// Out of the car by any route (trip end, abandoned in a jam, task failure,
+	// car cleaned up): the agent no longer names this car as theirs.
+	auto* agent = driver != nullptr ? driver->GetComponent<RoutineAgentComponent>() : nullptr;
+	if (driver == nullptr || driver->IsPendingDeletion() ||
+		(agent != nullptr && agent->GetCurrentVehicleEntityName() != GetEntity()->GetName()))
+	{
+		_driverName.clear();
+		return;
+	}
+	// The car's own transform, not its world TM: Update moves it with
+	// SetPositionNoNotify, so the world TM can lag a frame (a sliding driver).
+	auto* carTf = GetEntity()->GetComponent<HexEngine::Transform>();
+	auto* tf = driver->GetComponent<HexEngine::Transform>();
+	if (carTf == nullptr || tf == nullptr)
+		return;
+	const math::Vector3 scale = carTf->GetScale();
+	const math::Quaternion rot = carTf->GetRotation();
+	math::Vector3 world = carTf->GetPosition() + math::Vector3::Transform(_driverSeatLocal * scale, rot);
+	if (GetEntity()->GetParent() != nullptr)
+		world = math::Vector3::Transform(world, GetEntity()->GetParent()->GetWorldTM());
+	tf->SetPosition(driver->GetParent() != nullptr ? math::Vector3::Transform(world, driver->GetParent()->GetWorldTMInvert()) : world);
+	tf->SetRotation(rot);
+}
+
+void TrafficVehicleComponent::PostUpdate(float frameTime)
+{
+	(void)frameTime;
+	if (!_driverName.empty())
+		PlaceDriver();
 }
 
 void TrafficVehicleComponent::Update(float frameTime)

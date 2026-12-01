@@ -5,9 +5,11 @@
 #include <HexEngine.Core\GUI\Elements\ContextMenu.hpp>
 #include <HexEngine.Core\GUI\Elements\ComponentWidget.hpp>
 #include <HexEngine.Core\GUI\Elements\Checkbox.hpp>
+#include <HexEngine.Core\GUI\Elements\SearchPopup.hpp>
 #include "../Gadgets/Gadget.hpp"
 #include <algorithm>
 #include <cwctype>
+#include <unordered_set>
 
 namespace HexEditor
 {
@@ -38,6 +40,13 @@ namespace HexEditor
 
 			return false;
 		}
+
+		// Top of the entity tab's controls (just under the tab header). The
+		// rows below are laid out at fixed steps from here.
+		int32_t EntityTabTop()
+		{
+			return HexEngine::g_pEnv->GetUIManager().GetRenderer()->_style.tab_height + 4;
+		}
 	}
 
 	Inspector::Inspector(Element* parent, const HexEngine::Point& position, const HexEngine::Point& size) :
@@ -47,28 +56,33 @@ namespace HexEditor
 
 		auto entityTab = _tabs->AddTab(L"Entity");		
 		{
-			_entityName = new HexEngine::LineEdit(entityTab, HexEngine::Point(5, HexEngine::g_pEnv->GetUIManager().GetRenderer()->_style.tab_height), HexEngine::Point(size.x - 10, 25), L"");
+			const int32_t top = EntityTabTop();
+			_entityName = new HexEngine::LineEdit(entityTab, HexEngine::Point(5, top), HexEngine::Point(size.x - 10, 25), L"");
 			_entityName->SetOnInputFn(std::bind(&Inspector::OnChangeEntityName, this, std::placeholders::_2));
 
-			_deleteBtn = new HexEngine::Button(entityTab, HexEngine::Point(size.x - 75, 50), HexEngine::Point(70, 25), L"Delete", std::bind(&Inspector::OnDeleteEntity, this, std::placeholders::_1));
-			_deleteBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(237, 28, 36, 255)));
+			_deleteBtn = new HexEngine::Button(entityTab, HexEngine::Point(size.x - 75, top + 30), HexEngine::Point(70, 25), L"Delete", std::bind(&Inspector::OnDeleteEntity, this, std::placeholders::_1));
+			_deleteBtn->SetHighlightOverride(HexEngine::Palette::DangerDeep);
+			_deleteBtn->SetTooltip(L"Delete this entity (Del)");
 
 			_visBtnTextures[0] = HexEngine::ITexture2D::Create("EngineData.Textures/UI/ui_invisible.png");
 			_visBtnTextures[1] = HexEngine::ITexture2D::Create("EngineData.Textures/UI/ui_visible.png");
 
-			_toggleVisibilityBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, 50), HexEngine::Point(30, 25), _visBtnTextures[1], std::bind(&Inspector::OnToggleEntityVisible, this, std::placeholders::_1));
-			_propertyFilter = new HexEngine::LineEdit(entityTab, HexEngine::Point(40, 50), HexEngine::Point(std::max(100, size.x - 120), 25), L"");
+			_toggleVisibilityBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, top + 30), HexEngine::Point(30, 25), _visBtnTextures[1], std::bind(&Inspector::OnToggleEntityVisible, this, std::placeholders::_1));
+			_propertyFilter = new HexEngine::LineEdit(entityTab, HexEngine::Point(40, top + 30), HexEngine::Point(std::max(100, size.x - 120), 25), L"");
 			_propertyFilter->SetUneditableText(L"Filter ");
+			_propertyFilter->SetTooltip(L"Show only properties whose name contains this text");
 			_propertyFilter->SetDoesCallbackWaitForReturn(false);
 			_propertyFilter->SetOnInputFn(std::bind(&Inspector::OnInspectorFilterChanged, this, std::placeholders::_1, std::placeholders::_2));
 
-			_addComponentBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, 80), HexEngine::Point(size.x - 10, 25), L"Add Component...", std::bind(&Inspector::OnAddComponent, this, std::placeholders::_1));
+			_addComponentBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, top + 60), HexEngine::Point(size.x - 10, 25), L"Add Component...", std::bind(&Inspector::OnAddComponent, this, std::placeholders::_1));
+			_addComponentBtn->SetTooltip(L"Add a component to this entity");
+			_toggleVisibilityBtn->SetTooltip(L"Show or hide this entity in the viewport");
 
 			const int32_t prefabButtonWidth = std::max(40, (size.x - 15) / 2);
-			_revertPrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, 110), HexEngine::Point(prefabButtonWidth, 22), L"Revert Prefab", std::bind(&Inspector::OnRevertPrefabInstance, this, std::placeholders::_1));
-			_applyPrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(10 + prefabButtonWidth, 110), HexEngine::Point(prefabButtonWidth, 22), L"Apply Prefab", std::bind(&Inspector::OnApplyPrefabInstance, this, std::placeholders::_1));
-			_prefabOverridesBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, 136), HexEngine::Point(prefabButtonWidth, 22), L"Overrides...", std::bind(&Inspector::OnOpenPrefabOverrides, this, std::placeholders::_1));
-			_updatePrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(10 + prefabButtonWidth, 136), HexEngine::Point(prefabButtonWidth, 22), L"Update from Prefab",
+			_revertPrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, top + 90), HexEngine::Point(prefabButtonWidth, 22), L"Revert Prefab", std::bind(&Inspector::OnRevertPrefabInstance, this, std::placeholders::_1));
+			_applyPrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(10 + prefabButtonWidth, top + 90), HexEngine::Point(prefabButtonWidth, 22), L"Apply Prefab", std::bind(&Inspector::OnApplyPrefabInstance, this, std::placeholders::_1));
+			_prefabOverridesBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, top + 116), HexEngine::Point(prefabButtonWidth, 22), L"Overrides...", std::bind(&Inspector::OnOpenPrefabOverrides, this, std::placeholders::_1));
+			_updatePrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(10 + prefabButtonWidth, top + 116), HexEngine::Point(prefabButtonWidth, 22), L"Update from Prefab",
 				[this](HexEngine::Button*)
 				{
 					if (_inspecting != nullptr && g_pUIManager != nullptr && g_pUIManager->UpdatePrefabInstanceFromAsset(_inspecting))
@@ -83,7 +97,7 @@ namespace HexEditor
 			_revertPrefabBtn->DisableRecursive();
 			_applyPrefabBtn->DisableRecursive();
 			_prefabOverridesBtn->DisableRecursive();
-			_componentScroll = new HexEngine::ScrollView(entityTab, HexEngine::Point(5, 165), HexEngine::Point(size.x - 10, std::max(40, size.y - 175)));
+			_componentScroll = new HexEngine::ScrollView(entityTab, HexEngine::Point(5, top + 145), HexEngine::Point(size.x - 10, std::max(40, size.y - top - 155)));
 			_componentScroll->SetManualContentHeight(0);
 		}
 
@@ -92,6 +106,8 @@ namespace HexEditor
 
 	Inspector::~Inspector()
 	{
+		if (_addComponentPopup != nullptr)
+			_addComponentPopup->Close();
 		ClosePrefabOverrideDialog();
 		ClosePrefabApplyPreviewDialog();
 		_canvas.Destroy();
@@ -273,6 +289,10 @@ namespace HexEditor
 
 	bool Inspector::HasBlockingExternalDialogOpen() const
 	{
+		// A refresh rebuilds the inspector, which would close the picker mid-search.
+		if (_addComponentPopup != nullptr)
+			return true;
+
 		auto* root = HexEngine::g_pEnv->GetUIManager().GetRootElement();
 		if (root == nullptr)
 			return false;
@@ -348,11 +368,10 @@ namespace HexEditor
 			ClearInspectorWidgets();
 			return;
 		}
-		if (_addComponentContextMenu)
+		if (_addComponentPopup != nullptr)
 		{
-			_addComponentContextMenu->Disable();
-			_addComponentContextMenu->DeleteMe();
-			_addComponentContextMenu = nullptr;
+			_addComponentPopup->Close();	// its onClosed clears the pointer
+			_addComponentPopup = nullptr;
 		}
 
 		_tabs->SetActiveTab(0);
@@ -393,7 +412,7 @@ namespace HexEditor
 				if (hasPrefabOverrides)
 				{
 					_applyPrefabBtn->EnableRecursive();
-					_applyPrefabBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(30, 180, 90, 255)));
+					_applyPrefabBtn->SetHighlightOverride(HexEngine::Palette::SuccessStrong);
 				}
 				else
 				{
@@ -414,7 +433,7 @@ namespace HexEditor
 			if (showPrefabButtons && g_pUIManager->IsPrefabInstanceOutOfDate(entity))
 			{
 				_updatePrefabBtn->EnableRecursive();
-				_updatePrefabBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(200, 140, 40, 255)));
+				_updatePrefabBtn->SetHighlightOverride(HexEngine::Palette::WarningDeep);
 			}
 			else
 			{
@@ -456,10 +475,10 @@ namespace HexEditor
 
 			_inspecting->SetFlag(HexEngine::EntityFlags::SelectedInEditor);
 
-			int32_t y = showPrefabButtons ? 165 : 130;
+			const int32_t scrollTop = EntityTabTop() + (showPrefabButtons ? 145 : 110);
+			int32_t y = scrollTop;
 			if (_componentScroll != nullptr)
 			{
-				const int32_t scrollTop = showPrefabButtons ? 165 : 130;
 				const int32_t scrollBottomMargin = 10;
 				_componentScroll->SetPosition(HexEngine::Point(5, scrollTop));
 				_componentScroll->SetSize(HexEngine::Point(size.x, std::max(40, GetSize().y - scrollTop - scrollBottomMargin)));
@@ -497,6 +516,7 @@ namespace HexEditor
 				addFlagCheckbox(L"Don't cast shadows",  &_flagDoNotCastShadows,  HexEngine::EntityFlags::DoNotCastShadows);
 
 				flagsWidget->CalculateLargestLabelWidth();
+				SetupPanelCollapse(flagsWidget, false);
 				_componentWidgets.push_back(flagsWidget);
 				y += flagsWidget->GetTotalHeight() + 10;
 			}
@@ -535,13 +555,16 @@ namespace HexEditor
 
 				if (component->GetComponentId() != HexEngine::Transform::_GetComponentId())
 				{
+					// Quiet until hovered, then red: removing is one click away but
+					// doesn't shout from every panel.
 					auto* removeBtn = new HexEngine::Button(
 						widget,
-						HexEngine::Point(widget->GetSize().x - 26, 2),
-						HexEngine::Point(20, 16),
-						L"X",
+						HexEngine::Point(widget->GetSize().x - 24, 2),
+						HexEngine::Point(18, 18),
+						L"x",
 						[this, component](HexEngine::Button*) { return OnRemoveComponent(component); });
-					removeBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(237, 28, 36, 255)));
+					removeBtn->SetGhostStyle(HexEngine::Palette::DangerDeep);
+					removeBtn->SetTooltip(L"Remove this component");
 				}
 
 				if (componentOverridden)
@@ -559,13 +582,19 @@ namespace HexEditor
 						{
 							return OnRevertVariantComponent(componentName);
 						});
-					revertBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(36, 122, 74, 255)));
+					revertBtn->SetHighlightOverride(HexEngine::Palette::SuccessDeep);
+					revertBtn->SetTooltip(L"Revert this component to the base prefab");
 				}
 
+				SetupPanelCollapse(widget, _propertyFilter != nullptr && !_propertyFilter->GetValue().empty());
 				_componentWidgets.push_back(widget);
 
 				y += widget->GetTotalHeight() + 10;
 			}
+
+			// One label column for every panel, so values line up all the way
+			// down the inspector rather than jumping per component.
+			HexEngine::ComponentWidget::AlignLabelColumns(_componentWidgets);
 
 			if (_componentScroll != nullptr)
 				_componentScroll->SetManualContentHeight(std::max(0, y));
@@ -580,6 +609,43 @@ namespace HexEditor
 		{
 			g_pUIManager->GetEntityTreeList()->FocusEntity(entity);
 		}
+
+		_canvas.Redraw();
+	}
+
+	void Inspector::SetupPanelCollapse(HexEngine::ComponentWidget* widget, bool filterActive)
+	{
+		if (widget == nullptr)
+			return;
+
+		widget->SetCollapsible(true, [this](HexEngine::ComponentWidget* panel, bool collapsed)
+		{
+			_collapsedPanels[panel->GetLabel()] = collapsed;
+			RestackComponentWidgets();
+		});
+
+		// While filtering, show every match (don't touch the remembered state).
+		if (!filterActive)
+		{
+			if (const auto it = _collapsedPanels.find(widget->GetLabel()); it != _collapsedPanels.end() && it->second)
+				widget->SetCollapsed(true);
+		}
+	}
+
+	void Inspector::RestackComponentWidgets()
+	{
+		int32_t y = 0;
+		for (auto* widget : _componentWidgets)
+		{
+			if (widget == nullptr || widget->WantsDeletion())
+				continue;
+
+			widget->SetPosition(HexEngine::Point(widget->GetPosition().x, y));
+			y += widget->GetTotalHeight() + 10;
+		}
+
+		if (_componentScroll != nullptr)
+			_componentScroll->SetManualContentHeight(std::max(0, y));
 
 		_canvas.Redraw();
 	}
@@ -601,37 +667,48 @@ namespace HexEditor
 
 	bool Inspector::OnAddComponent(HexEngine::Button* button)
 	{
-		if (_addComponentContextMenu == nullptr)
+		(void)button;
+
+		// While open, a click on the button is swallowed by the popup and closes it.
+		if (_addComponentPopup != nullptr || _inspecting == nullptr)
+			return true;
+
+		// The engine keeps one component of each type per entity, so types the
+		// entity already has are listed but greyed out. Transform always counts.
+		std::unordered_set<uint32_t> present;
+		present.insert((uint32_t)HexEngine::Transform::_GetComponentId());
+		for (auto* component : _inspecting->GetAllComponents())
 		{
-			int32_t mx, my;
-			HexEngine::g_pEnv->_inputSystem->GetMousePosition(mx, my);
-
-			mx -= _addComponentBtn->GetAbsolutePosition().x;
-			my -= _addComponentBtn->GetAbsolutePosition().y;
-
-			_addComponentContextMenu = new HexEngine::ContextMenu(
-				_addComponentBtn,
-				HexEngine::Point(button->GetPosition().x, /*button->GetPosition().y +*/ button->GetSize().y));
-
-			const auto& classes = HexEngine::g_pEnv->_classRegistry->GetAllClasses();
-
-			for (auto& cls : classes)
-			{
-				std::wstring compName(cls.second.name.begin(), cls.second.name.end());
-
-				_addComponentContextMenu->AddItem(new HexEngine::ContextItem(compName, std::bind(&Inspector::OnClickAddComponentItem, this, std::placeholders::_1, cls.second.compId)));
-			}
-			/*_addComponentContextMenu->AddItem({ L"Rigid Body", std::bind(&Inspector::OnClickAddComponentItem, this, std::placeholders::_1, RigidBody::_GetComponentId()) });
-			_addComponentContextMenu->AddItem({ L"Hinge Joint", std::bind(&Inspector::OnClickAddComponentItem, this, std::placeholders::_1, HingeJoint::_GetComponentId()) });*/
-			_addComponentContextMenu->BringToFront();
+			if (component != nullptr)
+				present.insert((uint32_t)component->GetComponentId());
 		}
 
+		std::vector<HexEngine::SearchPopup::Item> items;
+		for (const auto& entry : HexEngine::g_pEnv->_classRegistry->GetAllClasses())
+		{
+			const auto& cls = entry.second;
+			if (!cls.newInstanceFn)
+				continue;	// factory released by a game-module hot reload
 
-		_addComponentContextMenu->Enable();
+			HexEngine::SearchPopup::Item item;
+			item.label = std::wstring(cls.name.begin(), cls.name.end());
+			const bool alreadyAdded = present.count(cls.compId) != 0;
+			item.enabled = !alreadyAdded;
+			item.detail = alreadyAdded ? L"added" : L"";
+			item.onPick = [this, name = item.label, compId = cls.compId]()
+			{
+				OnClickAddComponentItem(name, compId);
+			};
+			items.push_back(std::move(item));
+		}
 
-		_canvas.Redraw();
-
-		//_addComponentBtn->EnableInput(false);
+		// Sorted A-Z by the popup.
+		_addComponentPopup = HexEngine::SearchPopup::Show(
+			_addComponentBtn,
+			std::move(items),
+			L"Search components",
+			L"No matching components",
+			[this]() { _addComponentPopup = nullptr; });
 
 		return true;
 	}
@@ -648,12 +725,6 @@ namespace HexEditor
 
 	void Inspector::OnClickAddComponentItem(const std::wstring& name, HexEngine::ComponentId compId)
 	{
-		_addComponentContextMenu->Disable();
-		_addComponentContextMenu->DeleteMe();
-		_addComponentContextMenu = nullptr;
-
-		_addComponentBtn->EnableInput(true);
-
 		CON_ECHO("Adding component name '%S' Id=%d", name.c_str(), compId);
 
 		if (_inspecting)
@@ -798,7 +869,7 @@ namespace HexEditor
 				HexEngine::Point(100, 24),
 				L"Apply",
 				std::bind(&Inspector::OnConfirmApplyPrefabInstance, this, std::placeholders::_1));
-			confirmApply->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(30, 180, 90, 255)));
+			confirmApply->SetHighlightOverride(HexEngine::Palette::SuccessStrong);
 
 			new HexEngine::Button(
 				_prefabApplyPreviewDialog,
@@ -919,7 +990,7 @@ namespace HexEditor
 					{
 						return OnRevertPrefabComponentOverrides(componentName);
 					});
-				revertComponentBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(36, 122, 74, 255)));
+				revertComponentBtn->SetHighlightOverride(HexEngine::Palette::SuccessDeep);
 				y += 24;
 			}
 
@@ -941,7 +1012,7 @@ namespace HexEditor
 				{
 					return OnRevertPrefabPropertyOverride(componentName, propertyPath);
 				});
-			revertPropertyBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(36, 122, 74, 255)));
+			revertPropertyBtn->SetHighlightOverride(HexEngine::Palette::SuccessDeep);
 			y += 22;
 		}
 
@@ -1037,7 +1108,7 @@ namespace HexEditor
 					toWide(currentComponent),
 					[](HexEngine::Button*) { return true; });
 				componentHeader->EnableInput(false);
-				componentHeader->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(72, 88, 110, 255)));
+				componentHeader->SetHighlightOverride(HexEngine::Palette::Surface5);
 				y += 22;
 			}
 
@@ -1098,7 +1169,7 @@ namespace HexEditor
 				HexEngine::Point(100, 24),
 				L"Apply Selected",
 				std::bind(&Inspector::OnApplySelectedPrefabOverrides, this, std::placeholders::_1));
-			applySelected->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(30, 180, 90, 255)));
+			applySelected->SetHighlightOverride(HexEngine::Palette::SuccessStrong);
 
 			new HexEngine::Button(
 				_prefabOverridesDialog,
@@ -1428,7 +1499,7 @@ namespace HexEditor
 			widget->RemoveComponentChild(marker);
 			marker->EnableInput(false);
 			marker->SetContributesToParentAutoLayout(false);
-			marker->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(80, 140, 90, 255)));
+			marker->SetHighlightOverride(HexEngine::Palette::SuccessBorder);
 
 			auto* revertBtn = new HexEngine::Button(
 				widget,
@@ -1441,7 +1512,7 @@ namespace HexEditor
 				});
 			widget->RemoveComponentChild(revertBtn);
 			revertBtn->SetContributesToParentAutoLayout(false);
-			revertBtn->SetHighlightOverride(math::Color(HEX_RGBA_TO_FLOAT4(36, 122, 74, 255)));
+			revertBtn->SetHighlightOverride(HexEngine::Palette::SuccessDeep);
 		}
 	}
 
@@ -1481,6 +1552,18 @@ namespace HexEditor
 
 	void Inspector::PostRenderChildren(HexEngine::GuiRenderer* renderer, uint32_t w, uint32_t h)
 	{
+		// Empty state for the Entity tab.
+		if (_inspecting == nullptr && _tabs != nullptr && _tabs->GetCurrentTabIndex() == 0 && _componentScroll != nullptr)
+		{
+			const auto area = _componentScroll->GetAbsolutePosition();
+			const int32_t cx = area.x + _componentScroll->GetSize().x / 2;
+			const int32_t cy = area.y + 60;
+			renderer->PrintText(renderer->_style.font.get(), (uint8_t)HexEngine::Style::FontSize::Small, cx, cy,
+				HexEngine::Palette::TextMuted, HexEngine::FontAlign::CentreLR | HexEngine::FontAlign::CentreUD, L"No entity selected");
+			renderer->PrintText(renderer->_style.font.get(), (uint8_t)HexEngine::Style::FontSize::Tiny, cx, cy + 22,
+				HexEngine::Palette::TextFaint, HexEngine::FontAlign::CentreLR | HexEngine::FontAlign::CentreUD, L"Click something in the scene or the hierarchy");
+		}
+
 		//renderer->ListDraw(&_drawList);
 
 		/*if (_canvas.NeedsRedrawing())

@@ -49,8 +49,9 @@ namespace HexEngine
 		if ((pos.x - startX) < _labelMinSize)
 			pos.x += (_labelMinSize - (pos.x - startX));
 
-		renderer->FillQuad(pos.x, pos.y, _size.y, _size.y, math::Color(1, 1, 1, 1));
-		renderer->Frame(pos.x, pos.y, _size.y, _size.y, 1, math::Color(0, 0, 0, 1));
+		// Checked: a cyan well that carries the (black) tick. Unchecked: a sunken field.
+		renderer->FillQuad(pos.x, pos.y, _size.y, _size.y, _value.Get() ? Palette::Accent : Palette::Surface0);
+		renderer->Frame(pos.x, pos.y, _size.y, _size.y, 1, _value.Get() ? Palette::AccentBright : Palette::Line);
 
 		if (_value.Get())
 		{

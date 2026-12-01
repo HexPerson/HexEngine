@@ -1556,7 +1556,7 @@ std::shared_ptr<HexEngine::Material> CitySimulationEditorToolPlugin::GetOrCreate
 	material->_properties.diffuseColour = math::Vector4(0.35f, 0.7f, 1.3f, 0.55f);
 	material->_properties.hasTransparency = 1;
 	material->SetBlendState(HexEngine::BlendState::Transparency);
-	// AffectsGI off so the ghost mesh never feeds the voxel-GI clipmaps - otherwise an
+	// AffectsGI off so the ghost mesh never feeds the GI (ray-traced probes) - otherwise an
 	// in-flight preview would smear blue indirect light onto nearby surfaces every time
 	// the user hovers a new cell.
 	material->SetAffectsGI(false);

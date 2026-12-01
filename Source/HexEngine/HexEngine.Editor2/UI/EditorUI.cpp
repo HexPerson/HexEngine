@@ -142,7 +142,7 @@ namespace HexEditor
 			{
 				if (entity != nullptr && entity->IsPrefabInstanceRoot() && _prefabController.IsPrefabInstanceOutOfDate(entity))
 				{
-					colour = math::Color(1.0f, 0.72f, 0.2f, 1.0f);
+					colour = HexEngine::Palette::Warning;
 					return L"(prefab changed)";
 				}
 				return std::wstring();
@@ -160,6 +160,10 @@ namespace HexEditor
 
 		_projectFolderPath = projectFolder;
 		_projectFilePath = projectFolder / projectName;
+
+		// Feeds the project manager's "last opened" (and lists projects
+		// opened by other routes, e.g. the MCP bridge's open_project).
+		ProjectManager::RecordProjectOpened(_projectFilePath);
 
 		_projectFile = new HexEngine::ProjectFile(_projectFilePath, std::ios::out | std::ios::trunc);
 		_projectFile->_projectName = projectName;
@@ -708,7 +712,7 @@ namespace HexEditor
 			return false;
 		}
 
-		// Same flow as ProjectManager::OnClickExistingProject: dismiss the
+		// Same flow as ProjectManager::OpenEntry: dismiss the
 		// browser dialog, show a loading dialog, and run the load on a worker
 		// thread (the completion handler expects to be off the main thread so
 		// the loading dialog can repaint).
@@ -1592,6 +1596,11 @@ namespace HexEditor
 		{
 			ssf->Save();
 		}
+
+		// Refresh the project manager's screenshot from the scene view
+		// (throttled; the PNG is encoded off the main thread).
+		if (!_projectFolderPath.empty())
+			ProjectManager::CaptureProjectThumbnail(_projectFolderPath);
 	}
 
 	void EditorUI::OnExportAction()
@@ -1801,7 +1810,7 @@ namespace HexEditor
 			L"");
 		_entitySearch->SetUneditableText(L"Search ");
 		_entitySearch->SetDoesCallbackWaitForReturn(false);
-		_entitySearch->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), math::Color(HEX_RGBA_TO_FLOAT4(140, 140, 140, 255)));
+		_entitySearch->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), HexEngine::Palette::TextMuted);
 
 		_entityList = new EntityList(
 			_leftDock,
@@ -1886,7 +1895,7 @@ namespace HexEditor
 		uint32_t width, height;
 		HexEngine::g_pEnv->GetScreenSize(width, height);
 
-		GetRenderer()->FillQuad(0, 0, width, height, math::Color(HEX_RGBA_TO_FLOAT4(44, 44, 45, 255)));
+		GetRenderer()->FillQuad(0, 0, width, height, HexEngine::Palette::Surface2);
 
 		UIManager::Render();
 	}

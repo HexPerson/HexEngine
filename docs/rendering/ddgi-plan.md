@@ -268,14 +268,21 @@ SSR currently falls back to a 12-step cone through the GI voxels (`SSR.shader:17
 Phase 6 replaces that with a BVH ray (rough reflections) or a probe irradiance fallback,
 so voxels can be deleted.
 
-### Phase 7 — Retire voxel GI (S)
-- After the user accepts DDGI, `r_ddgi` defaults to 1.
-- `DiffuseGI.cpp` (~6.7k lines) and the voxel shaders are deleted: Voxelize,
-  VoxelizeEval, InjectResolve, Propagate, Shift, LitCacheMerge, ScreenFeedback,
-  BuildCandidates, Trace, TraceBlur, Resolve, AOBlur.
-- Their `r_gi*` cvars are removed. Scene files keep loading, because unknown cvars are
-  ignored.
-- `EngineAssets.pkg` is rebuilt.
+### Phase 7 — Retire voxel GI (S) — done 2026-11-30
+- `r_ddgi` has defaulted to 1 since 2026-11-24.
+- Deleted: `DiffuseGI.cpp/.hpp` (~7.4k lines), `DiffuseGIAOProvider` (the in-engine
+  SSAO fallback that read the voxel AO), and all 15 `DiffuseGI*.shader` files.
+- Their ~90 `r_gi*` cvars and `r_useGIAO` are gone. Kept: `r_giLogInvalidations`
+  (Scene's GI geometry revision still drives `RtScene` rebuilds) and the
+  `ExcludeFromGI` / motion-debounce plumbing, which the ray-tracing scene uses.
+  Scene files keep loading (unknown cvars are ignored; the next save drops them).
+- Shared shaders lost their voxel paths: the SSR miss/diffuse baseline is DDGI-only
+  (returns nothing without DDGI), the deferred / post-fog / SSR-resolve / froxel
+  passes no longer sample the voxel AO (`g_giComposeParams.yzw` unused, layout kept),
+  and the froxel fog's emissive glow is back on its screen-space gbuffer path (the
+  voxel-radiance path had disabled it while sampling a frozen field under DDGI).
+- No SSAO plugin now means no screen-space AO (there is no in-engine fallback).
+- `EngineAssets.pkg` must be rebuilt so it stops carrying the old `.hcs` files.
 
 ### Phase 8 — D3D12 DXR tracer (L, blocked)
 Once the D3D12 backend reaches draw parity, implement the Phase 1 tracer interface with

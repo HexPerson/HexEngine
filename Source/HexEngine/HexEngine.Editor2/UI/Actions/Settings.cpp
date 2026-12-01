@@ -3,12 +3,17 @@
 #include "../../Editor.hpp"
 #include "../EditorUI.hpp"
 #include <algorithm>
+#include <cctype>
 #include <shlobj.h>
 
 namespace HexEditor
 {
 	namespace
 	{
+		using HexEngine::Point;
+		using HexEngine::Style;
+		namespace Palette = HexEngine::Palette;
+
 		struct AtmospherePresetValues
 		{
 			float anisotropicIntensity;
@@ -82,6 +87,12 @@ namespace HexEditor
 		static std::wstring Widen(const std::string& text)
 		{
 			return std::wstring(text.begin(), text.end());
+		}
+
+		static std::string Lower(std::string text)
+		{
+			std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+			return text;
 		}
 
 		// ------------------------------------------------------------------
@@ -184,147 +195,242 @@ namespace HexEditor
 		};
 
 		// ------------------------------------------------------------------
-		// Prefix -> tab classification. Checked IN ORDER, first match wins, so
-		// specific prefixes (env_volumetric) must precede general ones (env_).
-		// Anything unmatched lands on the Misc tab.
+		// Categories, in sidebar order. A non-null group starts a new sidebar
+		// section headed by that name.
 		// ------------------------------------------------------------------
-		struct TabDef
+		enum Category : size_t
+		{
+			// Rendering
+			CatDisplay, CatPostFx, CatGrading, CatLighting, CatShadows, CatGi, CatReflections, CatFog,
+			// World
+			CatSky, CatClouds, CatWeather, CatWater, CatTerrain, CatAnimation,
+			// Simulation
+			CatPhysics, CatNavigation, CatAudio, CatInput, CatNetworking,
+			// Tools
+			CatPerf, CatDebug, CatEditor, CatMisc,
+			CatCount
+		};
+
+		struct CategoryDef
 		{
 			const wchar_t* label;
+			const wchar_t* group;
 		};
 
-		enum TabIndex : size_t
+		static const CategoryDef kCategories[CatCount] =
 		{
-			TabDisplay = 0, TabPostFx, TabReflections, TabLighting, TabShadows,
-			TabGi, TabFogVol, TabAtmosphere, TabClouds, TabWeather, TabWater,
-			TabWorld, TabPerf, TabEditor, TabMisc,
-			TabCount
+			{ L"Display & Upscaling",   L"Rendering" },
+			{ L"Post Processing",       nullptr },
+			{ L"Colour Grading",        nullptr },
+			{ L"Lighting",              nullptr },
+			{ L"Shadows",               nullptr },
+			{ L"Global Illumination",   nullptr },
+			{ L"Reflections",           nullptr },
+			{ L"Fog & Volumetrics",     nullptr },
+
+			{ L"Sky & Atmosphere",      L"World" },
+			{ L"Clouds",                nullptr },
+			{ L"Weather",               nullptr },
+			{ L"Water & Underwater",    nullptr },
+			{ L"Terrain & Objects",     nullptr },
+			{ L"Animation",             nullptr },
+
+			{ L"Physics & Vehicles",    L"Simulation" },
+			{ L"AI & Navigation",       nullptr },
+			{ L"Audio",                 nullptr },
+			{ L"Input & Interaction",   nullptr },
+			{ L"Networking",            nullptr },
+
+			{ L"Performance & Culling", L"Tools" },
+			{ L"Debug",                 nullptr },
+			{ L"Editor",                nullptr },
+			{ L"Misc",                  nullptr },
 		};
 
-		static const TabDef kTabs[TabCount] =
-		{
-			{ L"Display" }, { L"Post FX" }, { L"Reflections" }, { L"Lighting" }, { L"Shadows" },
-			{ L"GI" }, { L"Fog/Vol" }, { L"Atmos" }, { L"Clouds" }, { L"Weather" }, { L"Water" },
-			{ L"World" }, { L"Perf" }, { L"Editor" }, { L"Misc" },
-		};
-
+		// ------------------------------------------------------------------
+		// Prefix -> category. Checked IN ORDER, first match wins, so specific
+		// prefixes (r_sunAngularDiameter, env_volumetric) must precede broad
+		// ones (r_sun, env_). Anything unmatched lands in Misc.
+		// ------------------------------------------------------------------
 		struct PrefixRule
 		{
 			const char* prefix;
-			size_t tab;
+			size_t category;
 		};
 
 		static const PrefixRule kRules[] =
 		{
-			// Specific rules first - these would otherwise be swallowed by a
-			// broader prefix further down.
-			{ "env_volumetric",       TabFogVol },
-			{ "env_water",            TabWater },
-			{ "r_volumetric",         TabFogVol },
-			{ "r_fog",                TabFogVol },
-			{ "r_froxel",             TabFogVol },
+			// --- Specific families that broader prefixes would swallow ------
+			{ "r_ddgi",               CatGi },
+			{ "r_rt",                 CatGi },
 
-			{ "r_cloud",              TabClouds },
-			{ "r_gi",                 TabGi },
-			{ "r_useGIAO",            TabGi },
+			{ "env_volumetric",       CatFog },
+			{ "r_volumetric",         CatFog },
+			{ "r_fog",                CatFog },
+			{ "r_froxel",             CatFog },
 
-			{ "r_ssr",                TabReflections },
-			{ "r_ibl",                TabReflections },
-			{ "r_nrd",                TabReflections },
-			{ "r_reflection",         TabReflections },
+			{ "env_water",            CatWater },
+			{ "r_ocean",              CatWater },
+			{ "r_water",              CatWater },
+			{ "r_caustics",           CatWater },
+			{ "r_underwater",         CatWater },
 
-			{ "r_shadow",             TabShadows },
-			{ "r_penumbra",           TabShadows },
-			{ "r_contactShadow",      TabShadows },
-			{ "r_pointShadow",        TabShadows },
-			{ "r_spotShadow",         TabShadows },
-			{ "r_sunAngularDiameter", TabShadows },
+			{ "r_cloud",              CatClouds },
 
-			{ "r_hdr",                TabDisplay },
-			{ "r_tonemap",            TabDisplay },
-			{ "r_taa",                TabDisplay },
-			{ "r_fxaa",               TabDisplay },
-			{ "r_dlss",               TabDisplay },
-			{ "r_sharpen",            TabDisplay },
-			{ "r_vsync",              TabDisplay },
-			{ "r_fullscreen",         TabDisplay },
-			{ "r_resolution",         TabDisplay },
+			{ "r_gi",                 CatGi },
 
-			{ "r_bloom",              TabPostFx },
-			{ "r_motionBlur",         TabPostFx },
-			{ "r_dof",                TabPostFx },
-			{ "r_bokeh",              TabPostFx },
-			{ "r_vignette",           TabPostFx },
-			{ "r_chromatic",          TabPostFx },
-			{ "r_filmGrain",          TabPostFx },
-			{ "r_grain",              TabPostFx },
-			{ "r_colourLut",          TabPostFx },
-			{ "r_colorLut",           TabPostFx },
-			{ "r_lens",               TabPostFx },
-			{ "r_cas",                TabPostFx },
-			{ "r_contrast",           TabPostFx },
-			{ "r_exposure",           TabPostFx },
-			{ "r_autoExposure",       TabPostFx },
-			{ "r_hue",                TabPostFx },
-			{ "r_saturation",         TabPostFx },
-			{ "r_whiteBalance",       TabPostFx },
-			{ "r_lift",               TabPostFx },
-			{ "r_gamma",              TabPostFx },
-			{ "r_gain",               TabPostFx },
+			{ "r_ssr",                CatReflections },
+			{ "r_ibl",                CatReflections },
+			{ "r_nrd",                CatReflections },
+			{ "r_reflection",         CatReflections },
+			{ "r_glass",              CatReflections },
 
-			{ "r_cluster",            TabLighting },
-			{ "r_light",              TabLighting },
-			{ "r_physicalLightUnits", TabLighting },
-			{ "r_legacyLightScale",   TabLighting },
-			{ "r_emissive",           TabLighting },
-			{ "r_sss",                TabLighting },
-			{ "r_ssao",               TabLighting },
-			{ "r_ambient",            TabLighting },
-			{ "r_forward",            TabLighting },
-			{ "r_deferred",           TabLighting },
+			{ "r_shadow",             CatShadows },
+			{ "r_penumbra",           CatShadows },
+			{ "r_contactShadow",      CatShadows },
+			{ "r_pointShadow",        CatShadows },
+			{ "r_spotShadow",         CatShadows },
+			{ "r_localShadow",        CatShadows },
+			{ "r_performantShadow",   CatShadows },
+			{ "r_transparentShadow",  CatShadows },
+			{ "r_sunAngularDiameter", CatShadows },
 
-			{ "r_weather",            TabWeather },
-			{ "r_snow",               TabWeather },
-			{ "r_wet",                TabWeather },
-			{ "r_puddle",             TabWeather },
-			{ "r_autoPuddles",        TabWeather },
-			{ "r_rain",               TabWeather },
-			{ "r_drip",               TabWeather },
-			{ "r_wind",               TabWeather },
-			{ "r_dust",               TabWeather },
-			{ "r_sand",               TabWeather },
-			{ "r_shelter",            TabWeather },
-			{ "r_footprint",          TabWeather },
+			// --- Rendering --------------------------------------------------
+			{ "r_hdr",                CatDisplay },
+			{ "r_tonemap",            CatDisplay },
+			{ "r_taa",                CatDisplay },
+			{ "r_fxaa",               CatDisplay },
+			{ "r_dlss",               CatDisplay },
+			{ "r_fsr",                CatDisplay },
+			{ "r_upscaler",           CatDisplay },
+			{ "r_sharpen",            CatDisplay },
+			{ "r_vsync",              CatDisplay },
+			{ "r_fullscreen",         CatDisplay },
+			{ "r_resolution",         CatDisplay },
+			{ "r_renderer",           CatDisplay },
+			{ "r_colourBlind",        CatDisplay },
 
-			{ "r_ocean",              TabWater },
-			{ "r_water",              TabWater },
+			{ "r_cdl",                CatGrading },
+			{ "r_grade",              CatGrading },
+			{ "r_colourFilter",       CatGrading },
+			{ "r_colourLut",          CatGrading },
+			{ "r_colorLut",           CatGrading },
+			{ "r_contrast",           CatGrading },
+			{ "r_saturation",         CatGrading },
+			{ "r_hue",                CatGrading },
+			{ "r_whiteBalance",       CatGrading },
+			{ "r_lift",               CatGrading },
+			{ "r_gamma",              CatGrading },
+			{ "r_gain",               CatGrading },
 
-			{ "r_terrain",            TabWorld },
-			{ "r_grass",              TabWorld },
-			{ "r_vegetation",         TabWorld },
-			{ "r_hlod",               TabWorld },
-			{ "r_lod",                TabWorld },
-			{ "r_particle",           TabWorld },
-			{ "r_decal",              TabWorld },
-			{ "r_mesh",               TabWorld },
-			{ "r_anim",               TabWorld },
+			{ "r_bloom",              CatPostFx },
+			{ "r_motionBlur",         CatPostFx },
+			{ "r_transparentVelocity", CatPostFx },
+			{ "r_dof",                CatPostFx },
+			{ "r_bokeh",              CatPostFx },
+			{ "r_vignette",           CatPostFx },
+			{ "r_chromatic",          CatPostFx },
+			{ "r_filmGrain",          CatPostFx },
+			{ "r_grain",              CatPostFx },
+			{ "r_lens",               CatPostFx },
+			{ "r_cas",                CatPostFx },
+			{ "r_exposure",           CatPostFx },
+			{ "r_autoExposure",       CatPostFx },
 
-			{ "r_gpuCull",            TabPerf },
-			{ "r_profile",            TabPerf },
-			{ "r_hzb",                TabPerf },
-			{ "r_instance",           TabPerf },
-			{ "r_batch",              TabPerf },
-			{ "cl_",                  TabPerf },
+			{ "r_cluster",            CatLighting },
+			{ "r_light",              CatLighting },
+			{ "r_maxPointLights",     CatLighting },
+			{ "r_maxSpotLights",      CatLighting },
+			{ "r_physicalLightUnits", CatLighting },
+			{ "r_legacyLightScale",   CatLighting },
+			{ "r_emissive",           CatLighting },
+			{ "r_pbr",                CatLighting },
+			{ "r_sss",                CatLighting },
+			{ "r_ssao",               CatLighting },
+			{ "hbao_",                CatLighting },
+			{ "r_ambient",            CatLighting },
+			{ "r_forward",            CatLighting },
+			{ "r_deferred",           CatLighting },
 
-			{ "ed_",                  TabEditor },
+			// --- World ------------------------------------------------------
+			{ "r_weather",            CatWeather },
+			{ "r_snow",               CatWeather },
+			{ "r_wet",                CatWeather },
+			{ "r_puddle",             CatWeather },
+			{ "r_autoPuddles",        CatWeather },
+			{ "r_rain",               CatWeather },
+			{ "r_drip",               CatWeather },
+			{ "r_wind",               CatWeather },
+			{ "r_dust",               CatWeather },
+			{ "r_sand",               CatWeather },
+			{ "r_shelter",            CatWeather },
+			{ "r_footprint",          CatWeather },
 
-			// General atmosphere catch-alls LAST among the matchers.
-			{ "env_",                 TabAtmosphere },
-			{ "r_atmosphere",         TabAtmosphere },
-			{ "r_sky",                TabAtmosphere },
-			{ "r_sun",                TabAtmosphere },
-			{ "r_moon",               TabAtmosphere },
-			{ "r_star",               TabAtmosphere },
+			{ "r_terrain",            CatTerrain },
+			{ "r_grass",              CatTerrain },
+			{ "r_vegetation",         CatTerrain },
+			{ "r_hlod",               CatTerrain },
+			{ "r_lod",                CatTerrain },
+			{ "r_particle",           CatTerrain },
+			{ "r_decal",              CatTerrain },
+			{ "r_mesh",               CatTerrain },
+			{ "r_cameraViewDistance", CatTerrain },
+
+			{ "anim_",                CatAnimation },
+			{ "r_anim",               CatAnimation },
+			{ "r_gpuSkinning",        CatAnimation },
+
+			// --- Simulation -------------------------------------------------
+			{ "phys_",                CatPhysics },
+			{ "v_",                   CatPhysics },
+			{ "r_interpolate",        CatPhysics },
+			{ "cl_carrier",           CatPhysics },
+
+			{ "nav_",                 CatNavigation },
+			{ "ai_",                  CatNavigation },
+			{ "city_",                CatNavigation },
+			{ "cs_",                  CatNavigation },
+
+			{ "snd_",                 CatAudio },
+			{ "music_",               CatAudio },
+			{ "fx_footstep",          CatAudio },
+
+			{ "in_",                  CatInput },
+			{ "m_",                   CatInput },
+			{ "i_",                   CatInput },
+			{ "cl_toggleSprint",      CatInput },
+
+			{ "net_",                 CatNetworking },
+			{ "sv_",                  CatNetworking },
+			{ "cl_forcelag",          CatNetworking },
+
+			// --- Tools ------------------------------------------------------
+			{ "r_gpuCull",            CatPerf },
+			{ "r_gpuTimings",         CatPerf },
+			{ "r_profile",            CatPerf },
+			{ "r_hzb",                CatPerf },
+			{ "r_pvs",                CatPerf },
+			{ "r_frustum",            CatPerf },
+			{ "r_instance",           CatPerf },
+			{ "r_batch",              CatPerf },
+			{ "cl_showfps",           CatPerf },
+			{ "cl_simulationRate",    CatPerf },
+
+			{ "r_debug",              CatDebug },
+			{ "r_dump",               CatDebug },
+			{ "r_d3d12",              CatDebug },
+			{ "r_drawNavMesh",        CatDebug },
+
+			{ "ed_",                  CatEditor },
+
+			// --- General atmosphere catch-alls LAST among the matchers -------
+			{ "env_",                 CatSky },
+			{ "r_atmosphere",         CatSky },
+			{ "r_aerialPerspective",  CatSky },
+			{ "r_sky",                CatSky },
+			{ "r_sun",                CatSky },
+			{ "r_moon",               CatSky },
+			{ "r_star",               CatSky },
 		};
 
 		static size_t ClassifyHVar(const std::string& name)
@@ -332,9 +438,9 @@ namespace HexEditor
 			for (const auto& rule : kRules)
 			{
 				if (name.rfind(rule.prefix, 0) == 0)
-					return rule.tab;
+					return rule.category;
 			}
-			return TabMisc;
+			return CatMisc;
 		}
 
 		// HVars owned by bespoke controls (dropdowns with named entries) -
@@ -343,73 +449,36 @@ namespace HexEditor
 		{
 			return name == "env_atmospherePreset" || name == "r_tonemapOperator";
 		}
-	}
 
-	Settings::Settings(Element* parent, const HexEngine::Point& position, const HexEngine::Point& size) :
-		Dialog(parent, position, size, L"Engine Settings")
-	{
-	}
-
-	Settings::~Settings()
-	{
-	}
-
-	Settings* Settings::CreateSettingsDialog(Element* parent, OnCompleted onCompletedAction)
-	{
-		(void)onCompletedAction;
-
-		uint32_t width, height;
-		HexEngine::g_pEnv->GetScreenSize(width, height);
-
-		// As large as fits comfortably: the dialog carries every cvar in the
-		// engine now, and screen real estate is what makes that browsable.
-		const int32_t sizex = std::min<int32_t>(1280, (int32_t)width - 60);
-		const int32_t sizey = std::min<int32_t>(820, (int32_t)height - 60);
-
-		const int32_t centrex = (int32_t)width >> 1;
-		const int32_t centrey = (int32_t)height >> 1;
-
-		Settings* pm = new Settings(parent, HexEngine::Point(centrex - sizex / 2, centrey - sizey / 2), HexEngine::Point(sizex, sizey));
-
-		auto* tabs = new HexEngine::TabView(pm, HexEngine::Point(10, 10), HexEngine::Point(pm->_size.x - 20, pm->_size.y - 40));
-		const int32_t tabHeaderHeight = HexEngine::g_pEnv->GetUIManager().GetRenderer()->_style.tab_height;
-
-		const auto controlWidthFor = [](HexEngine::ComponentWidget* widget) {
-			return std::max(120, widget->GetSize().x - 20);
-		};
-
-		const auto makeSectionTab = [&](const std::wstring& tabLabel, const std::wstring& sectionLabel) -> HexEngine::ComponentWidget*
+		static bool HasEditableType(const HexEngine::HVar* var)
 		{
-			auto* tab = tabs->AddTab(tabLabel);
-			const int32_t tabOffsetX = tab->GetPosition().x;
-			auto* scroll = new HexEngine::ScrollView(
-				tab,
-				HexEngine::Point(-tabOffsetX, tabHeaderHeight),
-				HexEngine::Point(tab->GetSize().x, std::max(1, tab->GetSize().y - tabHeaderHeight)));
-
-			auto* contentRoot = scroll->GetContentRoot();
-			return new HexEngine::ComponentWidget(
-				contentRoot,
-				HexEngine::Point(10, 10),
-				HexEngine::Point(scroll->GetSize().x - 20, 10),
-				sectionLabel);
-		};
+			switch (var->GetType())
+			{
+			case HexEngine::HVar::Type::Bool:
+			case HexEngine::HVar::Type::Float32:
+			case HexEngine::HVar::Type::Int32:
+			case HexEngine::HVar::Type::UInt32:
+			case HexEngine::HVar::Type::Vector3:
+				return true;
+			default:
+				return false;
+			}
+		}
 
 		// --------------------------------------------------------------
 		// Automatic typed row for one HVar: control labelled with the cvar
 		// name, HVar description in small dimmed text underneath. Drag
 		// stepping/precision derive from the registered [min, max] range.
 		// --------------------------------------------------------------
-		const auto addAutoRow = [&](HexEngine::ComponentWidget* widget, HexEngine::HVar* var)
+		static void AddAutoRow(HexEngine::ComponentWidget* widget, int32_t cw, HexEngine::HVar* var)
 		{
-			const int32_t cw = controlWidthFor(widget);
 			const std::wstring label = Widen(var->_name);
 
 			switch (var->GetType())
 			{
 			case HexEngine::HVar::Type::Bool:
 			{
-				new HexEngine::Checkbox(widget, widget->GetNextPos(), HexEngine::Point(cw, 18), label, &var->_val.b);
+				new HexEngine::Checkbox(widget, widget->GetNextPos(), Point(cw, 18), label, &var->_val.b);
 				break;
 			}
 			case HexEngine::HVar::Type::Float32:
@@ -424,13 +493,13 @@ namespace HexEditor
 				else if (step >= 0.0001f)  decimals = 5;
 				else                       decimals = 6;
 
-				new HexEngine::DragFloat(widget, widget->GetNextPos(), HexEngine::Point(cw, 18),
+				new HexEngine::DragFloat(widget, widget->GetNextPos(), Point(cw, 18),
 					label, &var->_val.f32, var->_min.f32, var->_max.f32, step, decimals);
 				break;
 			}
 			case HexEngine::HVar::Type::Int32:
 			{
-				new HexEngine::DragInt(widget, widget->GetNextPos(), HexEngine::Point(cw, 18),
+				new HexEngine::DragInt(widget, widget->GetNextPos(), Point(cw, 18),
 					label, &var->_val.i32, var->_min.i32, var->_max.i32, 1);
 				break;
 			}
@@ -438,13 +507,13 @@ namespace HexEditor
 			{
 				// The value union aliases; ranges registered on uint cvars are
 				// small enough that int32 editing is safe.
-				new HexEngine::DragInt(widget, widget->GetNextPos(), HexEngine::Point(cw, 18),
+				new HexEngine::DragInt(widget, widget->GetNextPos(), Point(cw, 18),
 					label, &var->_val.i32, (int32_t)var->_min.ui32, (int32_t)var->_max.ui32, 1);
 				break;
 			}
 			case HexEngine::HVar::Type::Vector3:
 			{
-				new HexEngine::Vector3Edit(widget, widget->GetNextPos(), HexEngine::Point(cw, 18),
+				new HexEngine::Vector3Edit(widget, widget->GetNextPos(), Point(cw, 18),
 					label, &var->_val.v3,
 					[var](const math::Vector3& value)
 					{
@@ -463,132 +532,600 @@ namespace HexEditor
 				rowPos.x += 14; // indent under the control it describes
 				new HVarDescription(widget, rowPos, cw - 14, Widen(var->_description));
 			}
+		}
+
+		// ------------------------------------------------------------------
+		// Layout
+		// ------------------------------------------------------------------
+		constexpr int32_t kMaxDialogWidth = 1360;
+		constexpr int32_t kMaxDialogHeight = 880;
+		constexpr int32_t kPad = 10;
+		constexpr int32_t kSearchHeight = 26;
+		constexpr int32_t kClearButtonWidth = 80;
+		constexpr int32_t kSidebarWidth = 230;
+
+		constexpr int32_t kSidebarHeaderHeight = 28;
+		constexpr int32_t kSidebarRowHeight = 24;
+	}
+
+	// =========================================================================
+	// Category sidebar
+	// =========================================================================
+
+	class SettingsCategoryList : public HexEngine::Element
+	{
+	public:
+		SettingsCategoryList(Settings* owner, const Point& position, const Point& size) :
+			Element(owner, position, size),
+			_owner(owner)
+		{}
+
+		virtual void Render(HexEngine::GuiRenderer* renderer, uint32_t w, uint32_t h) override
+		{
+			(void)w; (void)h;
+
+			const Point origin = GetAbsolutePosition();
+			renderer->FillQuad(origin.x, origin.y, _size.x, _size.y, Palette::Surface1);
+			renderer->Frame(origin.x, origin.y, _size.x, _size.y, 1, Palette::Line);
+
+			const std::vector<Line> lines = BuildLines();
+			const int32_t contentHeight = TotalHeight(lines);
+			_scrollOffset = std::clamp(_scrollOffset, 0, std::max(0, contentHeight - (_size.y - 8)));
+
+			HexEngine::IFontResource* font = renderer->_style.font.get();
+			const bool searching = _owner->IsSearching();
+			const size_t selected = _owner->GetSelectedCategory();
+
+			_hovered = kNone;
+			int32_t y = origin.y + 4 - _scrollOffset;
+			for (const Line& line : lines)
+			{
+				const int32_t lineH = line.header ? kSidebarHeaderHeight : kSidebarRowHeight;
+
+				// Row-level clipping: only lines fully inside the panel are drawn.
+				if (y >= origin.y + 2 && y + lineH <= origin.y + _size.y - 2)
+				{
+					if (line.header)
+					{
+						renderer->PrintText(font, (uint8_t)Style::FontSize::Tiny, origin.x + 12, y + lineH - 9,
+							Palette::TextFaint, HexEngine::FontAlign::CentreUD, line.label);
+					}
+					else
+					{
+						const int32_t rowX = origin.x + 4;
+						const int32_t rowW = _size.x - 8;
+						const bool isSelected = line.category == selected;
+						const bool hovered = IsMouseOverClipped(rowX, y, rowW, lineH);
+						if (hovered)
+							_hovered = line.category;
+
+						if (isSelected)
+						{
+							renderer->FillQuad(rowX, y, rowW, lineH, Palette::Selection);
+							renderer->FillQuad(rowX, y, 3, lineH, Palette::AccentBright);
+						}
+						else if (hovered)
+						{
+							renderer->FillQuad(rowX, y, rowW, lineH, Palette::Surface3);
+						}
+
+						const int32_t count = line.category == Settings::kAllMatches
+							? _owner->GetTotalMatchCount()
+							: _owner->GetCategoryCount(line.category);
+						const bool empty = count == 0;
+
+						const math::Color labelColour = isSelected ? Palette::TextBright
+							: (searching && empty) ? Palette::TextFaint
+							: Palette::TextPrimary;
+
+						renderer->PrintText(font, (uint8_t)Style::FontSize::Small, rowX + 12, y + lineH / 2,
+							labelColour, HexEngine::FontAlign::CentreUD, line.label);
+
+						if (!(searching && empty))
+						{
+							renderer->PrintText(font, (uint8_t)Style::FontSize::Tiny, rowX + rowW - 10, y + lineH / 2,
+								isSelected ? Palette::TextPrimary : Palette::TextMuted,
+								HexEngine::FontAlign::Right | HexEngine::FontAlign::CentreUD, std::to_wstring(count));
+						}
+					}
+				}
+
+				y += lineH;
+			}
+		}
+
+		virtual bool OnInputEvent(HexEngine::InputEvent event, HexEngine::InputData* data) override
+		{
+			switch (event)
+			{
+			case HexEngine::InputEvent::MouseDown:
+				if (data->MouseDown.button == VK_LBUTTON && IsMouseOver(true))
+				{
+					if (_hovered != kNone)
+						_owner->SelectCategory(_hovered);
+					return true;
+				}
+				break;
+
+			case HexEngine::InputEvent::MouseWheel:
+				if (IsMouseOver(true))
+				{
+					_scrollOffset -= (int32_t)std::round(data->MouseWheel.delta * kSidebarRowHeight * 3);
+					return true;
+				}
+				break;
+
+			default:
+				break;
+			}
+			return false;
+		}
+
+	private:
+		static constexpr size_t kNone = (size_t)-2;
+
+		struct Line
+		{
+			bool header = false;
+			size_t category = 0;
+			std::wstring label;
 		};
 
-		// --------------------------------------------------------------
-		// Create every tab up front (fixed order), then bucket the whole HVar
-		// registry into them.
-		// --------------------------------------------------------------
-		HexEngine::ComponentWidget* tabWidgets[TabCount] = {};
-		for (size_t i = 0; i < TabCount; ++i)
-			tabWidgets[i] = makeSectionTab(kTabs[i].label, kTabs[i].label);
-
-		// ---- Bespoke controls first, so they sit at the top of their tabs.
-
-		// Atmosphere preset dropdown (writes a family of env_ cvars).
+		std::vector<Line> BuildLines() const
 		{
-			auto* atmosWidget = tabWidgets[TabAtmosphere];
-			auto* atmospherePreset = new HexEngine::DropDown(atmosWidget, atmosWidget->GetNextPos(),
-				HexEngine::Point(controlWidthFor(atmosWidget), 18), L"Atmosphere Preset");
-			const auto setPresetLabel = [atmospherePreset](int32_t preset)
+			std::vector<Line> lines;
+			if (_owner->IsSearching())
+				lines.push_back({ false, Settings::kAllMatches, L"All matches" });
+
+			for (size_t i = 0; i < CatCount; ++i)
 			{
-				switch (preset)
-				{
-				case 1: atmospherePreset->SetValue(L"Crisp Alpine"); break;
-				case 2: atmospherePreset->SetValue(L"Warm Plains"); break;
-				case 3: atmospherePreset->SetValue(L"High Altitude Clear"); break;
-				case 4: atmospherePreset->SetValue(L"Golden Hour"); break;
-				case 0:
-				default: atmospherePreset->SetValue(L"Custom"); break;
-				}
-			};
-			setPresetLabel(GetNamedHVarInt("env_atmospherePreset", 0));
-			const auto addPresetItem = [&](const std::wstring& itemLabel, int32_t preset)
-			{
-				atmospherePreset->GetContextMenu()->AddItem(new HexEngine::ContextItem(itemLabel,
-					[setPresetLabel, preset](const std::wstring&)
-					{
-						if (preset == 0)
-							SetNamedHVarInt("env_atmospherePreset", 0);
-						else
-							ApplyAtmospherePreset(preset);
-						setPresetLabel(preset);
-					}));
-			};
-			addPresetItem(L"Custom", 0);
-			addPresetItem(L"Crisp Alpine", 1);
-			addPresetItem(L"Warm Plains", 2);
-			addPresetItem(L"High Altitude Clear", 3);
-			addPresetItem(L"Golden Hour", 4);
+				if (kCategories[i].group != nullptr)
+					lines.push_back({ true, 0, kCategories[i].group });
+				lines.push_back({ false, i, kCategories[i].label });
+			}
+			return lines;
 		}
+
+		static int32_t TotalHeight(const std::vector<Line>& lines)
+		{
+			int32_t h = 0;
+			for (const Line& line : lines)
+				h += line.header ? kSidebarHeaderHeight : kSidebarRowHeight;
+			return h;
+		}
+
+	private:
+		Settings* _owner;
+		size_t _hovered = kNone;
+		int32_t _scrollOffset = 0;
+	};
+
+	// =========================================================================
+	// Settings
+	// =========================================================================
+
+	Settings::Settings(Element* parent, const HexEngine::Point& position, const HexEngine::Point& size) :
+		Dialog(parent, position, size, L"Engine Settings")
+	{
+	}
+
+	Settings::~Settings()
+	{
+	}
+
+	Settings* Settings::CreateSettingsDialog(Element* parent, OnCompleted onCompletedAction)
+	{
+		(void)onCompletedAction;
+
+		uint32_t width, height;
+		HexEngine::g_pEnv->GetScreenSize(width, height);
+
+		// As large as fits comfortably: the dialog carries every cvar in the
+		// engine, and screen real estate is what makes that browsable.
+		const int32_t sizex = std::min<int32_t>(kMaxDialogWidth, (int32_t)width - 60);
+		const int32_t sizey = std::min<int32_t>(kMaxDialogHeight, (int32_t)height - 60);
+
+		const int32_t centrex = (int32_t)width >> 1;
+		const int32_t centrey = (int32_t)height >> 1;
+
+		Settings* dlg = new Settings(parent, HexEngine::Point(centrex - sizex / 2, centrey - sizey / 2), HexEngine::Point(sizex, sizey));
+
+		dlg->BuildRows();
+		dlg->BuildLayout();
+		dlg->RebuildContent();
+		dlg->BringToFront();
+
+		// Ready to type straight away.
+		HexEngine::g_pEnv->GetUIManager().SetInputFocus(dlg->_searchEdit);
+
+		return dlg;
+	}
+
+	void Settings::BuildLayout()
+	{
+		const int32_t titleHeight = HexEngine::g_pEnv->GetUIManager().GetRenderer()->_style.win_title_height;
+		const int32_t contentW = _size.x;
+		const int32_t contentH = _size.y - titleHeight;
+
+		// Search across the top.
+		_searchEdit = new HexEngine::LineEdit(this, Point(kPad, kPad), Point(contentW - kPad * 3 - kClearButtonWidth, kSearchHeight), L"");
+		_searchEdit->SetIcon(HexEngine::ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), Palette::TextMuted);
+		_searchEdit->SetDoesCallbackWaitForReturn(false);
+		_searchEdit->SetOnInputFn([this](HexEngine::LineEdit*, const std::wstring& text) { OnSearchChanged(text); });
+
+		_clearSearchBtn = new HexEngine::Button(this, Point(contentW - kPad - kClearButtonWidth, kPad), Point(kClearButtonWidth, kSearchHeight), L"Clear",
+			[this](HexEngine::Button*) -> bool
+			{
+				_searchEdit->SetValue(L"");
+				OnSearchChanged(L"");
+				HexEngine::g_pEnv->GetUIManager().SetInputFocus(_searchEdit);
+				return true;
+			});
+		_clearSearchBtn->Disable();
+
+		// Sidebar (left) + content (right).
+		const int32_t bodyY = kPad + kSearchHeight + kPad;
+		const int32_t bodyH = std::max(40, contentH - bodyY - kPad);
+
+		_categoryList = new SettingsCategoryList(this, Point(kPad, bodyY), Point(kSidebarWidth, bodyH));
+
+		_contentPos = Point(kPad + kSidebarWidth + kPad, bodyY);
+		_contentSize = Point(std::max(200, contentW - kSidebarWidth - kPad * 3), bodyH);
+	}
+
+	void Settings::BuildRows()
+	{
+		_rows.clear();
+
+		const auto categoryText = [](size_t category) { return Lower(ws2s(kCategories[category].label)); };
+
+		// ---- Bespoke controls (pinned to the top of their category). ----
 
 		// Tonemap operator dropdown (named entries for an int cvar). Keep the
 		// labels in sync with TonemapOperators.shader's switch statement.
 		{
-			auto* displayWidget = tabWidgets[TabDisplay];
-			auto* tonemapDropdown = new HexEngine::DropDown(displayWidget, displayWidget->GetNextPos(),
-				HexEngine::Point(controlWidthFor(displayWidget), 18), L"Tonemap Operator");
-			const auto setTonemapLabel = [tonemapDropdown](int32_t op)
+			SettingRow row;
+			row.category = CatDisplay;
+			row.pinned = true;
+			row.sortKey = "0";
+			row.haystack = "tonemap operator r_tonemapoperator reinhard aces hable uncharted lottes linear agx " + categoryText(CatDisplay);
+			row.build = [](HexEngine::ComponentWidget* widget, int32_t cw)
 			{
-				switch (op)
+				auto* tonemapDropdown = new HexEngine::DropDown(widget, widget->GetNextPos(), Point(cw, 18), L"Tonemap Operator");
+				const auto setTonemapLabel = [tonemapDropdown](int32_t op)
 				{
-				case 0: tonemapDropdown->SetValue(L"Reinhard"); break;
-				case 1: tonemapDropdown->SetValue(L"Reinhard Extended"); break;
-				case 2: tonemapDropdown->SetValue(L"ACES (Fitted)"); break;
-				case 3: tonemapDropdown->SetValue(L"Uncharted 2 / Hable"); break;
-				case 4: tonemapDropdown->SetValue(L"Lottes"); break;
-				case 5: tonemapDropdown->SetValue(L"Linear (debug)"); break;
-				case 6: tonemapDropdown->SetValue(L"AgX"); break;
-				default: tonemapDropdown->SetValue(L"ACES (Fitted)"); break;
-				}
-			};
-			setTonemapLabel(GetNamedHVarInt("r_tonemapOperator", 2));
-			const auto addTonemapItem = [&](const std::wstring& itemLabel, int32_t op)
-			{
-				tonemapDropdown->GetContextMenu()->AddItem(new HexEngine::ContextItem(itemLabel,
-					[setTonemapLabel, op](const std::wstring&)
+					switch (op)
 					{
-						SetNamedHVarInt("r_tonemapOperator", op);
-						setTonemapLabel(op);
-					}));
+					case 0: tonemapDropdown->SetValue(L"Reinhard"); break;
+					case 1: tonemapDropdown->SetValue(L"Reinhard Extended"); break;
+					case 2: tonemapDropdown->SetValue(L"ACES (Fitted)"); break;
+					case 3: tonemapDropdown->SetValue(L"Uncharted 2 / Hable"); break;
+					case 4: tonemapDropdown->SetValue(L"Lottes"); break;
+					case 5: tonemapDropdown->SetValue(L"Linear (debug)"); break;
+					case 6: tonemapDropdown->SetValue(L"AgX"); break;
+					default: tonemapDropdown->SetValue(L"ACES (Fitted)"); break;
+					}
+				};
+				setTonemapLabel(GetNamedHVarInt("r_tonemapOperator", 2));
+				const auto addTonemapItem = [&](const std::wstring& itemLabel, int32_t op)
+				{
+					tonemapDropdown->GetContextMenu()->AddItem(new HexEngine::ContextItem(itemLabel,
+						[setTonemapLabel, op](const std::wstring&)
+						{
+							SetNamedHVarInt("r_tonemapOperator", op);
+							setTonemapLabel(op);
+						}));
+				};
+				addTonemapItem(L"Reinhard", 0);
+				addTonemapItem(L"Reinhard Extended", 1);
+				addTonemapItem(L"ACES (Fitted)", 2);
+				addTonemapItem(L"Uncharted 2 / Hable", 3);
+				addTonemapItem(L"Lottes", 4);
+				addTonemapItem(L"Linear (debug)", 5);
+				addTonemapItem(L"AgX", 6);
 			};
-			addTonemapItem(L"Reinhard", 0);
-			addTonemapItem(L"Reinhard Extended", 1);
-			addTonemapItem(L"ACES (Fitted)", 2);
-			addTonemapItem(L"Uncharted 2 / Hable", 3);
-			addTonemapItem(L"Lottes", 4);
-			addTonemapItem(L"Linear (debug)", 5);
-			addTonemapItem(L"AgX", 6);
+			_rows.push_back(std::move(row));
 		}
 
-		// Ocean per-scene settings (a struct on the Scene, not HVars).
+		// Atmosphere preset dropdown (writes a family of env_ cvars).
 		{
-			auto* waterWidget = tabWidgets[TabWater];
-			auto& ocean = HexEngine::g_pEnv->_sceneManager->GetCurrentScene()->GetOcean();
-			const int32_t cw = controlWidthFor(waterWidget);
-			new HexEngine::DragFloat(waterWidget, waterWidget->GetNextPos(), HexEngine::Point(cw, 18), L"Fresnel Power", &ocean.fresnelPow, 0.1f, 10.0f, 0.1f);
-			new HexEngine::DragFloat(waterWidget, waterWidget->GetNextPos(), HexEngine::Point(cw, 18), L"Shore Fade Strength", &ocean.shoreFadeStrength, 0.1f, 50.0f, 0.1f);
-			new HexEngine::DragFloat(waterWidget, waterWidget->GetNextPos(), HexEngine::Point(cw, 18), L"Fade Factor", &ocean.fadeFactor, 0.1f, 50.0f, 0.1f);
-			new HexEngine::DragFloat(waterWidget, waterWidget->GetNextPos(), HexEngine::Point(cw, 18), L"Reflection Strength", &ocean.reflectionStrength, 0.1f, 1.0f, 0.01f);
-			new HexEngine::DragFloat(waterWidget, waterWidget->GetNextPos(), HexEngine::Point(cw, 18), L"Reflection Near Distance", &ocean.reflectionNearDistance, 1.0f, 2000.0f, 1.0f);
-			new HexEngine::DragFloat(waterWidget, waterWidget->GetNextPos(), HexEngine::Point(cw, 18), L"Reflection Far Distance", &ocean.reflectionFarDistance, 1.0f, 5000.0f, 1.0f);
-			new HexEngine::ColourPicker(waterWidget, waterWidget->GetNextPos(), HexEngine::Point(cw, 18), L"Deep Colour", (math::Color*)&ocean.deepColour.x);
-			new HexEngine::ColourPicker(waterWidget, waterWidget->GetNextPos(), HexEngine::Point(cw, 18), L"Shallow Colour", (math::Color*)&ocean.shallowColour.x);
-		}
-
-		// ---- Auto rows: the entire HVar registry, bucketed and sorted.
-		{
-			std::vector<HexEngine::HVar*> buckets[TabCount];
-			for (HexEngine::HVar* var = HexEngine::g_hvars; var != nullptr; var = var->_next)
+			SettingRow row;
+			row.category = CatSky;
+			row.pinned = true;
+			row.sortKey = "0";
+			row.haystack = "atmosphere preset env_atmospherepreset crisp alpine warm plains high altitude clear golden hour " + categoryText(CatSky);
+			row.build = [](HexEngine::ComponentWidget* widget, int32_t cw)
 			{
-				if (IsExcludedFromAutoRows(var->_name))
+				auto* atmospherePreset = new HexEngine::DropDown(widget, widget->GetNextPos(), Point(cw, 18), L"Atmosphere Preset");
+				const auto setPresetLabel = [atmospherePreset](int32_t preset)
+				{
+					switch (preset)
+					{
+					case 1: atmospherePreset->SetValue(L"Crisp Alpine"); break;
+					case 2: atmospherePreset->SetValue(L"Warm Plains"); break;
+					case 3: atmospherePreset->SetValue(L"High Altitude Clear"); break;
+					case 4: atmospherePreset->SetValue(L"Golden Hour"); break;
+					case 0:
+					default: atmospherePreset->SetValue(L"Custom"); break;
+					}
+				};
+				setPresetLabel(GetNamedHVarInt("env_atmospherePreset", 0));
+				const auto addPresetItem = [&](const std::wstring& itemLabel, int32_t preset)
+				{
+					atmospherePreset->GetContextMenu()->AddItem(new HexEngine::ContextItem(itemLabel,
+						[setPresetLabel, preset](const std::wstring&)
+						{
+							if (preset == 0)
+								SetNamedHVarInt("env_atmospherePreset", 0);
+							else
+								ApplyAtmospherePreset(preset);
+							setPresetLabel(preset);
+						}));
+				};
+				addPresetItem(L"Custom", 0);
+				addPresetItem(L"Crisp Alpine", 1);
+				addPresetItem(L"Warm Plains", 2);
+				addPresetItem(L"High Altitude Clear", 3);
+				addPresetItem(L"Golden Hour", 4);
+			};
+			_rows.push_back(std::move(row));
+		}
+
+		// Ocean per-scene settings (a struct on the Scene, not HVars). The
+		// scene is looked up when the row is built, not captured here.
+		{
+			const auto addOceanRow = [&](const char* sortKey, const std::wstring& label, std::function<void(HexEngine::ComponentWidget*, int32_t)> build)
+			{
+				SettingRow row;
+				row.category = CatWater;
+				row.pinned = true;
+				row.sortKey = sortKey;
+				row.haystack = "ocean " + Lower(ws2s(label)) + " " + categoryText(CatWater);
+				row.build = std::move(build);
+				_rows.push_back(std::move(row));
+			};
+
+			const auto oceanFloat = [&](const char* sortKey, const wchar_t* label, auto member, float min, float max, float step)
+			{
+				addOceanRow(sortKey, label, [label, member, min, max, step](HexEngine::ComponentWidget* widget, int32_t cw)
+				{
+					auto scene = HexEngine::g_pEnv->_sceneManager->GetCurrentScene();
+					if (!scene)
+						return;
+					auto& ocean = scene->GetOcean();
+					new HexEngine::DragFloat(widget, widget->GetNextPos(), Point(cw, 18), label, &(ocean.*member), min, max, step);
+				});
+			};
+
+			const auto oceanColour = [&](const char* sortKey, const wchar_t* label, auto member)
+			{
+				addOceanRow(sortKey, label, [label, member](HexEngine::ComponentWidget* widget, int32_t cw)
+				{
+					auto scene = HexEngine::g_pEnv->_sceneManager->GetCurrentScene();
+					if (!scene)
+						return;
+					auto& ocean = scene->GetOcean();
+					new HexEngine::ColourPicker(widget, widget->GetNextPos(), Point(cw, 18), label, (math::Color*)&(ocean.*member).x);
+				});
+			};
+
+			using OceanT = HexEngine::OceanSettings;
+			oceanFloat("1", L"Fresnel Power", &OceanT::fresnelPow, 0.1f, 10.0f, 0.1f);
+			oceanFloat("2", L"Shore Fade Strength", &OceanT::shoreFadeStrength, 0.1f, 50.0f, 0.1f);
+			oceanFloat("3", L"Fade Factor", &OceanT::fadeFactor, 0.1f, 50.0f, 0.1f);
+			oceanFloat("4", L"Reflection Strength", &OceanT::reflectionStrength, 0.1f, 1.0f, 0.01f);
+			oceanFloat("5", L"Reflection Near Distance", &OceanT::reflectionNearDistance, 1.0f, 2000.0f, 1.0f);
+			oceanFloat("6", L"Reflection Far Distance", &OceanT::reflectionFarDistance, 1.0f, 5000.0f, 1.0f);
+			oceanColour("7", L"Deep Colour", &OceanT::deepColour);
+			oceanColour("8", L"Shallow Colour", &OceanT::shallowColour);
+		}
+
+		// ---- Auto rows: the entire HVar registry. ----
+		for (HexEngine::HVar* var = HexEngine::g_hvars; var != nullptr; var = var->_next)
+		{
+			if (IsExcludedFromAutoRows(var->_name) || !HasEditableType(var))
+				continue;
+
+			SettingRow row;
+			row.category = ClassifyHVar(var->_name);
+			row.sortKey = var->_name;
+			row.haystack = Lower(var->_name) + " " + Lower(var->_description) + " " + categoryText(row.category);
+			row.build = [var](HexEngine::ComponentWidget* widget, int32_t cw) { AddAutoRow(widget, cw, var); };
+			_rows.push_back(std::move(row));
+		}
+
+		// Category order, bespoke first, then alphabetical.
+		std::stable_sort(_rows.begin(), _rows.end(), [](const SettingRow& a, const SettingRow& b)
+		{
+			if (a.category != b.category)
+				return a.category < b.category;
+			if (a.pinned != b.pinned)
+				return a.pinned;
+			return a.sortKey < b.sortKey;
+		});
+
+		_categoryTotals.assign(CatCount, 0);
+		_categoryMatches.assign(CatCount, 0);
+		for (const SettingRow& row : _rows)
+			++_categoryTotals[row.category];
+	}
+
+	bool Settings::RowMatches(const SettingRow& row) const
+	{
+		for (const std::string& term : _searchTerms)
+		{
+			if (row.haystack.find(term) == std::string::npos)
+				return false;
+		}
+		return true;
+	}
+
+	void Settings::OnSearchChanged(const std::wstring& text)
+	{
+		const bool wasSearching = IsSearching();
+
+		_searchText = text;
+		_searchTerms.clear();
+		{
+			std::string current;
+			for (char c : Lower(ws2s(text)))
+			{
+				if (c == ' ' || c == '\t')
+				{
+					if (!current.empty())
+						_searchTerms.push_back(current);
+					current.clear();
+				}
+				else
+				{
+					current.push_back(c);
+				}
+			}
+			if (!current.empty())
+				_searchTerms.push_back(current);
+		}
+
+		// A fresh search shows every match; refining keeps the chosen category.
+		if (!wasSearching && IsSearching())
+			_searchCategory = kAllMatches;
+
+		_categoryMatches.assign(CatCount, 0);
+		_totalMatches = 0;
+		if (IsSearching())
+		{
+			for (const SettingRow& row : _rows)
+			{
+				if (RowMatches(row))
+				{
+					++_categoryMatches[row.category];
+					++_totalMatches;
+				}
+			}
+		}
+
+		if (_clearSearchBtn != nullptr)
+		{
+			if (_searchText.empty())
+				_clearSearchBtn->Disable();
+			else
+				_clearSearchBtn->Enable();
+		}
+
+		RebuildContent();
+	}
+
+	size_t Settings::GetSelectedCategory() const
+	{
+		return IsSearching() ? _searchCategory : _selectedCategory;
+	}
+
+	void Settings::SelectCategory(size_t category)
+	{
+		if (IsSearching())
+		{
+			_searchCategory = category;
+		}
+		else
+		{
+			if (category == kAllMatches || category >= CatCount)
+				return;
+			_selectedCategory = category;
+		}
+
+		RebuildContent();
+	}
+
+	int32_t Settings::GetCategoryCount(size_t category) const
+	{
+		if (category >= CatCount)
+			return 0;
+		return IsSearching() ? _categoryMatches[category] : _categoryTotals[category];
+	}
+
+	void Settings::RebuildContent()
+	{
+		if (_content != nullptr)
+			_content->DeleteMe();
+
+		_content = new HexEngine::ScrollView(this, _contentPos, _contentSize);
+		HexEngine::Element* root = _content->GetContentRoot();
+		const int32_t widgetW = _contentSize.x - 20;
+
+		// One titled panel per category, stacked.
+		int32_t y = 10;
+		const auto buildCategory = [&](size_t category, const std::wstring& title, bool onlyMatches)
+		{
+			auto* widget = new HexEngine::ComponentWidget(root, Point(10, y), Point(widgetW, 10), title);
+			const int32_t cw = std::max(120, widget->GetSize().x - 20);
+
+			for (const SettingRow& row : _rows)
+			{
+				if (row.category != category || (onlyMatches && !RowMatches(row)))
 					continue;
-				buckets[ClassifyHVar(var->_name)].push_back(var);
+				row.build(widget, cw);
 			}
 
-			for (size_t tabIdx = 0; tabIdx < TabCount; ++tabIdx)
-			{
-				auto& bucket = buckets[tabIdx];
-				std::sort(bucket.begin(), bucket.end(),
-					[](const HexEngine::HVar* a, const HexEngine::HVar* b) { return a->_name < b->_name; });
+			y += widget->GetTotalHeight() + 12;
+		};
 
-				for (HexEngine::HVar* var : bucket)
-					addAutoRow(tabWidgets[tabIdx], var);
-			}
+		if (!IsSearching())
+		{
+			buildCategory(_selectedCategory, kCategories[_selectedCategory].label, false);
+			return;
 		}
 
-		pm->BringToFront();
+		for (size_t category = 0; category < CatCount; ++category)
+		{
+			if (_searchCategory != kAllMatches && category != _searchCategory)
+				continue;
+			if (_categoryMatches[category] == 0)
+				continue;
 
-		return pm;
+			buildCategory(category, std::format(L"{}  ({})", kCategories[category].label, _categoryMatches[category]), true);
+		}
+	}
+
+	bool Settings::OnInputEvent(HexEngine::InputEvent event, HexEngine::InputData* data)
+	{
+		// Esc in the search box clears it (a second Esc is left to the editor).
+		if (event == HexEngine::InputEvent::KeyDown && data->KeyDown.key == VK_ESCAPE
+			&& _searchEdit != nullptr && _searchEdit->IsInputFocus() && !_searchText.empty())
+		{
+			_searchEdit->SetValue(L"");
+			OnSearchChanged(L"");
+			return true;
+		}
+
+		return Dialog::OnInputEvent(event, data);
+	}
+
+	void Settings::PostRenderChildren(HexEngine::GuiRenderer* renderer, uint32_t w, uint32_t h)
+	{
+		(void)w; (void)h;
+
+		const Point origin = GetAbsolutePosition();
+
+		// Placeholder in the empty search box (after the magnifying glass).
+		if (_searchText.empty() && _searchEdit != nullptr)
+		{
+			const int32_t textX = origin.x + kPad + 4 + (kSearchHeight - 3) + 4;
+			renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny,
+				textX + 2, origin.y + kPad + kSearchHeight / 2, Palette::TextFaint, HexEngine::FontAlign::CentreUD,
+				L"Search all settings by name or description");
+		}
+
+		// Nothing matched.
+		const bool nothingShown = IsSearching()
+			&& (_searchCategory == kAllMatches ? _totalMatches == 0 : GetCategoryCount(_searchCategory) == 0);
+		if (nothingShown)
+		{
+			const std::wstring message = _searchCategory == kAllMatches
+				? std::format(L"No settings match \"{}\"", _searchText)
+				: std::format(L"No matches in {}. Pick \"All matches\" to search everywhere.", kCategories[_searchCategory].label);
+
+			renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Small,
+				origin.x + _contentPos.x + _contentSize.x / 2, origin.y + _contentPos.y + 60, Palette::TextMuted,
+				HexEngine::FontAlign::CentreLR | HexEngine::FontAlign::CentreUD, message);
+		}
 	}
 }

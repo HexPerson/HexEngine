@@ -16,6 +16,32 @@ namespace HexEngine
 	{
 		auto position = GetAbsolutePosition();
 
+		// Value-box rect (canvas-local x), needed outside the cached draw for hover.
+		int32_t boxX = 0;
+		if (_label.length() > 0)
+		{
+			int32_t labelW = 0, labelH = 0;
+			if (_labelMinSize <= 0)
+				renderer->_style.font->MeasureText((uint8_t)Style::FontSize::Tiny, _label, labelW, labelH);
+			boxX = _labelMinSize > 0 ? _labelMinSize : labelW + 20;
+		}
+		const int32_t boxW = std::max(0, _size.x - boxX);
+
+		// Absolute coordinates: this used to test the canvas-local rect against
+		// the screen mouse, so _hovering (InputFloat's drag) almost never fired.
+		_hovering = IsMouseOverClipped(position.x + boxX, position.y, boxW, _size.y);
+
+		// Blinking caret while focused (~530 ms, the Windows default) and a
+		// hover edge: both live in the cached canvas, so redraw on change.
+		const bool caretVisible = !_hasInputFocus || ((GetTickCount64() / 530) % 2) == 0;
+		const bool fieldHovered = _hovering;
+		if (caretVisible != _caretVisible || fieldHovered != _wasFieldHovered)
+		{
+			_caretVisible = caretVisible;
+			_wasFieldHovered = fieldHovered;
+			_canvas.Redraw();
+		}
+
 		if (_canvas.BeginDraw(renderer, (uint32_t)_size.x, (uint32_t)_size.y))
 		{
 			int32_t labelWidth = 0, labelHeight = 0;
@@ -37,12 +63,14 @@ namespace HexEngine
 			else
 				renderer->PrintText(renderer->_style.font.get(), (uint8_t)Style::FontSize::Tiny, 0, 0 + _size.y / 2, renderer->_style.text_regular, FontAlign::CentreUD, _label);
 
-			int32_t boxX = 0 + minSize;
-			int32_t boxWidth = std::max(0, _size.x - minSize);
+			(void)minSize;
+			const int32_t boxWidth = boxW;
+			// Focus ring while typing, a lighter edge on hover, else the sunken edge.
+			const math::Color boxBorder = _hasInputFocus ? Palette::AccentBright
+				: fieldHovered ? Palette::Surface5
+				: renderer->_style.win_border;
 			renderer->FillQuad(boxX, 0, boxWidth, _size.y, renderer->_style.lineedit_back);
-			renderer->Frame(boxX, 0, boxWidth, _size.y, 1, renderer->_style.win_border);
-
-			_hovering = IsMouseOver(boxX, 0, boxWidth, _size.y);
+			renderer->Frame(boxX, 0, boxWidth, _size.y, 1, boxBorder);
 
 			int32_t textX = boxX + 4;
 			int32_t textAvailableWidth = std::max(0, boxWidth - 8);
@@ -81,7 +109,7 @@ namespace HexEngine
 					(uint8_t)Style::FontSize::Tiny,
 					textX,
 					0 + _size.y / 2,
-					math::Color(HEX_RGBA_TO_FLOAT4(118, 118, 120, 255)),
+					Palette::TextMuted,
 					FontAlign::CentreUD,
 					_uneditableText);
 			}
@@ -95,9 +123,9 @@ namespace HexEngine
 				FontAlign::CentreUD,
 				visibleValue);
 
-			if (_hasInputFocus)
+			if (_hasInputFocus && _caretVisible)
 			{
-				renderer->FillQuad(textX + prefixWidth + prefixGap + valueWidth, 0 + 2, 2, _size.y - 4, renderer->_style.text_regular);
+				renderer->FillQuad(textX + prefixWidth + prefixGap + valueWidth + 1, 0 + 3, 1, std::max(1, _size.y - 6), Palette::AccentBright);
 			}
 
 			_canvas.EndDraw(renderer);
@@ -204,8 +232,12 @@ namespace HexEngine
 			{
 				// TODO add auto pick next input
 			}
-			else
+			else if (data->Char.ch >= 32)
+			{
+				// Control characters (Esc arrives as 0x1B, Ctrl+letter as
+				// 0x01-0x1A) would otherwise land in the text invisibly.
 				_value.push_back(data->Char.ch);
+			}
 
 			if (_onInputFn && _doesCallbackWaitForReturn == false)
 			{

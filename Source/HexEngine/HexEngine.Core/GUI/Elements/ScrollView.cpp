@@ -1,5 +1,6 @@
 #include "ScrollView.hpp"
 #include "../GuiRenderer.hpp"
+#include "Palette.hpp"
 #include "../../Environment/IEnvironment.hpp"
 #include <algorithm>
 #include <cmath>
@@ -160,18 +161,20 @@ namespace HexEngine
 
 		if (_isCapturing)
 		{
-			renderer->Frame(pos.x, pos.y, _size.x, _size.y, 1, renderer->_style.win_border);
+			renderer->Frame(pos.x, pos.y, _size.x, _size.y, 1, Palette::Line);
 
 			RECT scrollbarRect = ComputeScrollbarRect();
 
 			if (scrollbarRect.right > scrollbarRect.left)
 			{
-				renderer->FillQuad(
-					scrollbarRect.left,
-					scrollbarRect.top,
-					scrollbarRect.right - scrollbarRect.left,
-					scrollbarRect.bottom - scrollbarRect.top,
-					renderer->_style.lineedit_back);
+				// Slim thumb centred in the (10 px) hit gutter over a faint
+				// track; brightens on hover, cyan while dragging.
+				const int32_t gutterW = scrollbarRect.right - scrollbarRect.left;
+				const int32_t slimW = std::max(3, gutterW - 4);
+				const int32_t slimX = scrollbarRect.left + (gutterW - slimW) / 2;
+				const bool overBar = IsMouseOver(scrollbarRect.left, scrollbarRect.top, gutterW, scrollbarRect.bottom - scrollbarRect.top);
+				renderer->FillQuad(slimX, scrollbarRect.top, slimW, scrollbarRect.bottom - scrollbarRect.top,
+					Palette::WithAlpha(Palette::Void, overBar || _isDraggingScrollbar ? 0.45f : 0.25f));
 
 				const float maxScroll = ComputeMaxScroll();
 				const int32_t contentHeight = std::max(_size.y, ComputeContentHeight());
@@ -180,9 +183,10 @@ namespace HexEngine
 				const int32_t thumbTravel = std::max(0, trackHeight - thumbHeight);
 				const int32_t thumbY = scrollbarRect.top + (maxScroll > 0.0f ? (int32_t)std::round((_scrollOffset / maxScroll) * (float)thumbTravel) : 0);
 
-				const math::Color thumbColor = _isDraggingScrollbar ? renderer->_style.text_highlight : renderer->_style.listbox_highlight;
-				renderer->FillQuad(scrollbarRect.left, thumbY, scrollbarRect.right - scrollbarRect.left, thumbHeight, thumbColor);
-				renderer->Frame(scrollbarRect.left, thumbY, scrollbarRect.right - scrollbarRect.left, thumbHeight, 1, renderer->_style.win_border);
+				const math::Color thumbColor = _isDraggingScrollbar ? Palette::Accent
+					: overBar ? Palette::TextMuted
+					: Palette::Surface5;
+				renderer->FillQuad(slimX, thumbY + 1, slimW, std::max(4, thumbHeight - 2), thumbColor);
 			}
 
 

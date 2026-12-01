@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../../Required.hpp"
+#include "Palette.hpp"
 
 namespace HexEngine
 {

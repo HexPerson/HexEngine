@@ -10,7 +10,6 @@
 #include "../Graphics/Bloom.hpp"
 #include "../Graphics/AutoExposure.hpp"
 #include "../Graphics/ColourLut.hpp"
-#include "DiffuseGI.hpp"
 #include "DDGI.hpp"
 #include "../Graphics/ClusteredLighting.hpp"
 #include "../Graphics/ShadowAtlas.hpp"
@@ -55,16 +54,7 @@ namespace HexEngine
 
 		void RenderOverlays(SceneFlags flags, ITexture2D* beauty, ITexture2D* renderTarget);
 		GpuVisibilityCulling* GetGpuVisibilityCulling() { return &_gpuVisibilityCulling; }
-		// Exposed so DiffuseGIAOProvider (which derives AO from the GI volume's
-		// trace alpha) can grab the resolved RT without going through the
-		// scene-renderer's private members.
-		DiffuseGI* GetDiffuseGI() { return &_diffuseGi; }
 		DDGI* GetDDGI() { return &_ddgi; }
-		// The frame's weather-tinted flat ambient (same value the froxel fog
-		// medium uses). DiffuseGI reads it to couple its base diffuse injection
-		// to the actual scene light level - GI then tracks day/night/weather
-		// instead of injecting a fixed constant.
-		const math::Vector3& GetWeatherAmbient() const { return _volumetricAmbientNight; }
 
 	private:
 		void SetupPerFrameBuffer(
@@ -474,14 +464,8 @@ namespace HexEngine
 		Camera* _fsrHistoryCamera = nullptr;
 		Scene* _fsrHistoryScene = nullptr;
 		math::Vector3 _fsrHistoryCameraPos = math::Vector3(0.0f, 0.0f, 0.0f);
-		DiffuseGI _diffuseGi;
 		// Probe GI (compute ray traced) - owns indirect diffuse when r_ddgi is on.
 		DDGI _ddgi;
-		// GI ambient-ownership compose is live for the current view (main
-		// camera, GI on, blurred AO available). Set in SetupPerFrameBuffer
-		// (drives g_giComposeParams), read by RenderDirectionalLights to bind
-		// the GI AO texture at t22.
-		bool _giComposeActive = false;
 		// Phase 2: clustered light culling (list build + heatmap; no consumer yet).
 		ClusteredLighting _clusteredLights;
 		// Phase 2 slice 7: shared depth atlas for local-light shadows. The sun

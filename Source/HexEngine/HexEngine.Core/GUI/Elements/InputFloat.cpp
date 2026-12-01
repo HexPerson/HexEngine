@@ -1,5 +1,7 @@
 #include "InputFloat.hpp"
 #include "../GuiRenderer.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace HexEngine
 {
@@ -8,13 +10,21 @@ namespace HexEngine
 		_value(value),
 		_min(min),
 		_max(max),
-		_scale(scale)
+		_scale(scale),
+		_decimalPlaces(std::clamp(decimalPlaces, 0, 6))
 	{
 		if (_value != nullptr)
 		{
 			*_value = std::clamp(*_value, _min, _max);
-			SetValue(std::format(L"{:.{}f}", *_value, decimalPlaces));
+			SetValue(FormatValue(*_value));
 		}
+	}
+
+	std::wstring InputFloat::FormatValue(float value) const
+	{
+		// Always the same number of decimals: std::to_wstring gave "1.234000"
+		// after a drag while the field opened as "1.234".
+		return std::format(L"{:.{}f}", value, _decimalPlaces);
 	}
 
 	void InputFloat::Render(GuiRenderer* renderer, uint32_t w, uint32_t h)
@@ -54,6 +64,12 @@ namespace HexEngine
 			}
 
 			const int32_t delta = mouseX - _startDrag;
+
+			// A click with a pixel of jitter must not nudge the value: scrubbing
+			// starts only after 3 px of movement.
+			if (!_dragging && std::abs(delta) < 3)
+				return LineEdit::OnInputEvent(event, data);
+
 			if (delta != 0)
 			{
 				_dragging = true;
@@ -63,7 +79,7 @@ namespace HexEngine
 				{
 					const float lastValue = *_value;
 					*_value = std::clamp(*_value + static_cast<float>(delta) * _scale, _min, _max);
-					SetValue(std::to_wstring(*_value));
+					SetValue(FormatValue(*_value));
 
 					if (_onDrag && lastValue != *_value)
 					{
@@ -108,10 +124,20 @@ namespace HexEngine
 			return;
 		}
 
+		// wcstof, not std::stof: stof throws on text like "abc" or "-".
+		std::wstring text = value;
+		std::replace(text.begin(), text.end(), L',', L'.');
+		wchar_t* end = nullptr;
+		const float parsed = std::wcstof(text.c_str(), &end);
+		if (end == text.c_str() || !std::isfinite(parsed))
+		{
+			SetValue(FormatValue(*_value));	// unparsable: put the old value back
+			return;
+		}
+
 		const float lastValue = *_value;
-		const float parsed = std::stof(value);
 		*_value = std::clamp(parsed, _min, _max);
-		SetValue(std::to_wstring(*_value));
+		SetValue(FormatValue(*_value));
 
 		if (_onDrag && lastValue != *_value)
 		{

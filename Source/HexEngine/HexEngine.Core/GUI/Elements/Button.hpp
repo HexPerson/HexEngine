@@ -19,6 +19,12 @@ namespace HexEngine
 
 		void SetIcon(std::shared_ptr<ITexture2D> icon);
 
+		/**
+		 * @brief Ghost button: no fill or border until hovered, then `hoverFill`
+		 * (e.g. a panel's remove 'x' that only turns red under the mouse).
+		 */
+		void SetGhostStyle(const math::Color& hoverFill);
+
 	private:
 		std::wstring _label;
 		std::shared_ptr<ITexture2D> _icon;
@@ -26,5 +32,8 @@ namespace HexEngine
 		bool _hasHighlightOverride = false;
 		math::Color _highlightOverride;
 		bool _wasHovering = false;
+		bool _wasPressed = false;
+		bool _ghost = false;
+		math::Color _ghostHoverFill;
 	};
 }

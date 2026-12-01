@@ -29,6 +29,13 @@ namespace HexEngine
 {
 	void ResourceDeleter::operator()(IResource* p) const
 	{
+		// After the environment is destroyed there is no resource system left
+		// to unload through: a shared_ptr that outlives it (the launcher's
+		// static game-data package, released by the CRT's atexit handlers)
+		// crashed every quit here on a null g_pEnv. The process is exiting,
+		// so leave it to the OS - deleting it could touch a freed renderer.
+		if (g_pEnv == nullptr)
+			return;
 		g_pEnv->GetResourceSystem().UnloadResource(p);
 	}
 

@@ -77,7 +77,6 @@
     <HexEngineShader Include="BuildDepthPyramid.shader" />
     <HexEngineShader Include="ParticleSimulate.shader" />
     <HexEngineShader Include="ParticleBillboardLit.shader" />
-    <HexEngineShader Include="DiffuseGIClearVoxel.shader" />
     <HexEngineShader Include="RtCommon.shader" />
     <HexEngineShader Include="DDGICommon.shader" />
     <HexEngineShader Include="DDGITrace.shader" />
@@ -86,18 +85,11 @@
     <HexEngineShader Include="DDGIApply.shader" />
     <HexEngineShader Include="DDGISSGI.shader" />
     <HexEngineShader Include="DDGISSGIBlur.shader" />
+    <HexEngineShader Include="DDGIRTAO.shader" />
     <HexEngineShader Include="RtDebug.shader" />
-    <HexEngineShader Include="DiffuseGIBuildCandidates.shader" />
-    <HexEngineShader Include="DiffuseGIVoxelizeEval.shader" />
-    <HexEngineShader Include="DiffuseGIPropagateVoxel.shader" />
     <HexEngineShader Include="GpuFrustumCull.shader" />
     <HexEngineShader Include="GpuOcclusionCull.shader" />
     <HexEngineShader Include="GpuSkinning.shader" />
-    <HexEngineShader Include="DiffuseGITrace.shader" />
-    <HexEngineShader Include="DiffuseGIResolve.shader" />
-    <HexEngineShader Include="DiffuseGIVoxelize.shader" />
-    <HexEngineShader Include="DiffuseGIAOBlur.shader" />
-    <HexEngineShader Include="DiffuseGITraceBlur.shader" />
     <HexEngineShader Include="AtmosphereCommon.shader" />
     <HexEngineShader Include="CloudCommon.shader" />
     <HexEngineShader Include="CloudShadowMap.shader" />
@@ -114,7 +106,6 @@
     <HexEngineShader Include="VolumetricScatterApply.shader" />
     <HexEngineShader Include="DefaultPixel.shader" />
     <HexEngineShader Include="WaterBlit.shader" />
-    <HexEngineShader Include="DiffuseGIShiftVoxel.shader" />
     <HexEngineShader Include="PCSS.shader" />
     <HexEngineShader Include="AtmospherePhysical.shader" />
     <HexEngineShader Include="Atmosphere.shader" />

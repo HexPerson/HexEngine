@@ -16,6 +16,10 @@
 	// Skinned by the GpuSkinning compute pass: draw rigidly; last frame's skinned
 	// position is in the BLENDINDICES slot (see DefaultAnimated).
 	static const uint OBJECT_FLAGS_PRESKINNED				= (1 << 10);
+	// A moving object (vehicle, physics prop): weather patterns (snow, dust) are
+	// keyed on its OBJECT-space position so they ride with it instead of the
+	// world-space pattern sliding across the body. Set in Mesh::UpdateConstantBuffer.
+	static const uint OBJECT_FLAGS_DYNAMIC					= (1 << 11);
 
 	static const uint MAX_BONES = 70;
 
@@ -310,11 +314,10 @@ static const uint MATERIAL_MODEL_SHEEN        = 4;
 		// P4.12: x = flare/ghost intensity, y = lens-dirt intensity,
 		// z = ghost dispersal, w = anamorphic streak intensity.
 		float4 g_lensParams;
-		// GI ambient-ownership compose: x = flat-ambient hand-off [0..1]
-		// (Deferred subtracts this fraction of albedo*ambientLight - GI's
-		// composite owns that budget), y = GI-occlusion strength on the
-		// remaining ambient + IBL sky diffuse, z = 1 when the GI blurred-AO
-		// texture is bound at t22 for this view, w reserved.
+		// GI ambient ownership: x = flat-ambient hand-off [0..1] (Deferred
+		// subtracts this fraction of albedo*ambientLight; 1 while DDGI owns
+		// indirect diffuse). yzw unused (were the retired voxel GI's occlusion
+		// terms) - kept for the cbuffer layout.
 		float4 g_giComposeParams;
 		// Transparent-surface atmosphere (TransparentAtmosphere.shader):
 		// x = froxel fog volume bound at t24, y = AP volume bound at t21,

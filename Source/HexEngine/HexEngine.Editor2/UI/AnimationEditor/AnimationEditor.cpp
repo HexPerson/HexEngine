@@ -351,7 +351,7 @@ namespace HexEditor
 		// pass without the post chain - a plain non-post render is unlit albedo.
 		if (_showMesh)
 		{
-			g_pEnv->GetGraphicsDevice().SetClearColour(math::Color(HEX_RGB_TO_FLOAT3(46, 49, 54)));
+			g_pEnv->GetGraphicsDevice().SetClearColour(HexEngine::Palette::Surface2);
 			g_pEnv->_sceneRenderer->RenderScene(_scene.get(), _camera, SceneFlags::Renderable | SceneFlags::PreviewLighting);
 		}
 

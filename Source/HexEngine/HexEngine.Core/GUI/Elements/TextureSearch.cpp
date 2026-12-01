@@ -22,7 +22,7 @@ namespace HexEngine
 		_type(type)
 	{
 		_edit = new LineEdit(this, Point(0, 0), Point(size.x, TextureSearchBarSize), label);
-		_edit->SetIcon(ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), math::Color(HEX_RGBA_TO_FLOAT4(140, 140, 140, 255)));
+		_edit->SetIcon(ITexture2D::Create("EngineData.Textures/UI/magnifying_glass.png"), Palette::TextMuted);
 		_edit->SetOnDragAndDropFn(std::bind(&TextureSearch::DragAndDropTexture, this, std::placeholders::_2));
 		
 
@@ -127,15 +127,10 @@ namespace HexEngine
 	{
 		const auto pos = _edit->GetAbsolutePosition();
 
-		int32_t mx, my;
-		g_pEnv->_inputSystem->GetMousePosition(mx, my);
-
-		renderer->FillQuad(mx, my, 4, 4, math::Color(1, 0, 0, 1));
-
 		renderer->FillTexturedQuad(
 			renderer->_style.img_win_close.get(),
 			pos.x + _size.x - (TextureSearchBarSize + 4),
 			pos.y + (renderer->_style.win_title_height / 2) - (TextureSearchBarSize / 2) - 1,
-			TextureSearchBarSize-4, TextureSearchBarSize-4, math::Color(HEX_RGB_TO_FLOAT3(240, 20, 20), 1));
+			TextureSearchBarSize-4, TextureSearchBarSize-4, Palette::Danger);
 	}
 }
