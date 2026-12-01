@@ -28,7 +28,7 @@ namespace HexEngine
 	HVar i_glowColour("i_glowColour", "Outline glow + name label colour of the focused interactable (linear r g b; >1 = brighter)",
 		math::Vector3(1.0f, 0.85f, 0.3f), math::Vector3(0.0f, 0.0f, 0.0f), math::Vector3(8.0f, 8.0f, 8.0f));
 	HVar i_glowThickness("i_glowThickness", "Outline glow thickness (pixels) of the focused interactable",
-		3.0f, 0.0f, 16.0f);
+		10.0f, 0.0f, 20.0f);
 
 	namespace
 	{
