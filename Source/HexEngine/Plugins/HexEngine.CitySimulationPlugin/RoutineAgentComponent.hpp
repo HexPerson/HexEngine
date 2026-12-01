@@ -134,7 +134,9 @@ public:
 	bool PeekTask(RoutineTaskSpec& outTask) const;
 	bool TryPopTask(RoutineTaskSpec& outTask);
 	void ClearQueuedTasks();
-	void SetActiveTask(const std::optional<RoutineTaskSpec>& task) { _activeTask = task; }
+	// Also tracks the game's errand (IRoutineAgentState::RequestErrand) as it
+	// starts and ends.
+	void SetActiveTask(const std::optional<RoutineTaskSpec>& task);
 	const std::optional<RoutineTaskSpec>& GetActiveTask() const { return _activeTask; }
 
 	void SetExecutionState(RoutineExecutionState state) { _executionState = state; }
@@ -152,13 +154,18 @@ public:
 	// system when a trip completes, cleared when the next trip starts) and the
 	// game-side "stay here" hold.
 	virtual const std::string& GetSettledVenueName() const override { return _settledVenueName; }
-	void SetSettledVenueName(const std::string& venue) { _settledVenueName = venue; }
+	void SetSettledVenueName(const std::string& venue);
 	virtual void SetHeldAtVenue(bool held) override { _heldAtVenue = held; }
 	virtual bool IsHeldAtVenue() const override { return _heldAtVenue; }
 	virtual void SetConversationPaused(bool paused) override;
 	virtual bool IsConversationPaused() const override { return _conversationPaused; }
 	virtual bool WorkplaceOffersService(const std::string& tag) const override;
 	virtual bool IsScheduledAtPost(float hour) const override;
+	// Errands (IRoutineAgentState): a CustomTravel task with reason kErrandReason.
+	static constexpr const char* kErrandReason = "Errand";
+	virtual bool RequestErrand(const std::string& targetEntityName, bool drive) override;
+	virtual ErrandStatus GetErrandStatus() const override;
+	virtual void ClearErrand() override;
 
 	// Public transport (runtime). The routine system walks the agent to the stop
 	// (ToStop) and queues it there (Waiting); an arriving vehicle calls it to the
@@ -224,4 +231,10 @@ private:
 	std::string _transitVehicleName;
 	std::string _transitAlightStop;
 	math::Vector3 _transitDoor = math::Vector3::Zero;
+	// Errand (runtime): the target and how far it has got. kErrandUnderway turns
+	// into Arrived when the routine system settles the agent at the target, or
+	// Failed when the task ends any other way.
+	std::string _errandTarget;
+	ErrandStatus _errandStatus = kErrandNone;
+	bool IsErrandTask(const RoutineTaskSpec& task) const { return task.reason == kErrandReason && task.targetEntityName == _errandTarget; }
 };

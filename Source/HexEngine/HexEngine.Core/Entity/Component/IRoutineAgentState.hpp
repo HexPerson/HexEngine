@@ -41,5 +41,26 @@ namespace HexEngine
 		// Lets game code post a job for later in the day that the sender will be
 		// there for. Declared last so existing vtable slots don't move.
 		virtual bool IsScheduledAtPost(float hour) const { (void)hour; return true; }
+
+		// ---- Errands: a game-driven trip (e.g. a courier run for the player's
+		// company). The agent travels to `targetEntityName` (its entry: the
+		// nearest navmesh point to it) - by road when `drive` and it can get a
+		// vehicle (its preferred vehicle prefab, its own car), otherwise on foot -
+		// and its schedule resumes once it is there (normally taking it back to
+		// its post). One errand at a time; a new request replaces a queued one.
+		// Declared after IsScheduledAtPost so existing vtable slots don't move.
+		enum ErrandStatus : int32_t
+		{
+			kErrandNone = 0,      // nothing requested (or cleared)
+			kErrandQueued,        // waiting for the current trip to end
+			kErrandUnderway,      // on the way
+			kErrandArrived,       // got there (stays until ClearErrand)
+			kErrandFailed,        // gave up (no route, timed out) - stays until ClearErrand
+		};
+		virtual bool RequestErrand(const std::string& targetEntityName, bool drive) { (void)targetEntityName; (void)drive; return false; }
+		virtual ErrandStatus GetErrandStatus() const { return kErrandNone; }
+		// Forget the errand: a queued one is dropped; one underway carries on but
+		// is no longer reported.
+		virtual void ClearErrand() {}
 	};
 }

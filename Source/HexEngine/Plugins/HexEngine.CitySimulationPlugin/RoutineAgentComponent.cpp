@@ -1,5 +1,6 @@
 #include "RoutineAgentComponent.hpp"
 #include "PlaceOfWorkComponent.hpp"
+#include "TrafficVehicleComponent.hpp"   // lane nodes for errands that drive
 #include <HexEngine.Core/Utility/CRC32.hpp>
 #include <cmath>
 #include <HexEngine.Core/Entity/Component/NavigationComponent.hpp>
@@ -100,6 +101,8 @@ void RoutineAgentComponent::Deserialize(json& data, HexEngine::JsonFile* file, u
 	_navigationReachedFlag = false;
 	_settledVenueName.clear();
 	_heldAtVenue = false;
+	_errandTarget.clear();
+	_errandStatus = kErrandNone;
 	SetConversationPaused(false);
 }
 
@@ -366,6 +369,112 @@ bool RoutineAgentComponent::IsScheduledAtPost(float hour) const
 
 	// The post is the workplace, or home for agents without one.
 	return workplace != nullptr ? _stricmp(activity.c_str(), "Work") == 0 : _stricmp(activity.c_str(), "Home") == 0;
+}
+
+// ---------------------------------------------------------------- errands
+
+void RoutineAgentComponent::SetActiveTask(const std::optional<RoutineTaskSpec>& task)
+{
+	const bool wasErrand = _activeTask.has_value() && IsErrandTask(*_activeTask);
+	const bool isErrand = task.has_value() && IsErrandTask(*task);
+	_activeTask = task;
+	if (isErrand && (_errandStatus == kErrandQueued || _errandStatus == kErrandUnderway))
+		_errandStatus = kErrandUnderway;
+	else if (wasErrand && !isErrand && _errandStatus == kErrandUnderway)
+	{
+		// The errand ended. FinishTask settles the agent at the target right after
+		// this on success (SetSettledVenueName); until then it counts as failed.
+		// A preempted errand (SuspendCurrentTask) doesn't come through here.
+		_errandStatus = kErrandFailed;
+	}
+}
+
+void RoutineAgentComponent::SetSettledVenueName(const std::string& venue)
+{
+	_settledVenueName = venue;
+	if (_errandStatus == kErrandFailed && !venue.empty() && venue == _errandTarget)
+		_errandStatus = kErrandArrived;
+}
+
+bool RoutineAgentComponent::RequestErrand(const std::string& targetEntityName, bool drive)
+{
+	auto* self = GetEntity();
+	auto* scene = self != nullptr ? self->GetScene() : nullptr;
+	auto* target = (scene != nullptr && !targetEntityName.empty()) ? scene->GetEntityByName(targetEntityName) : nullptr;
+	if (target == nullptr || target->IsPendingDeletion())
+		return false;
+
+	// One errand at a time: a queued one is replaced (one underway carries on,
+	// unreported - see ClearErrand).
+	ClearErrand();
+
+	RoutineTaskSpec task;
+	task.type = RoutineTaskType::CustomTravel;
+	task.reason = kErrandReason;
+	task.targetEntityName = targetEntityName;
+	task.targetEntryWaypointName = targetEntityName;   // walk to the nearest navmesh point to it
+	task.priority = 1;
+	task.maxRetries = 1;
+	task.travelMode = RoutineTravelMode::WalkOnly;
+	if (drive)
+	{
+		// Driving needs a lane node to fetch the vehicle from. The routine system's
+		// "quiet node" pick is private to it: take the nearest plain mid-street
+		// node (one lane in, one out, not a bus stop) to each end here. If no
+		// vehicle can be had the system finishes the trip on foot by itself.
+		std::vector<TrafficVehicleComponent::LaneNodeInfo> nodes;
+		TrafficVehicleComponent::GatherLaneNodes(scene, nodes);
+		auto nearest = [&](const math::Vector3& at) -> std::string {
+			float best = 1e30f;
+			const std::string* name = nullptr;
+			for (const auto& n : nodes)
+			{
+				if (n.inCount != 1 || n.outCount != 1 || n.name.rfind("BusStop", 0) == 0)
+					continue;
+				const float d = (n.position - at).LengthSquared();
+				if (d < best)
+				{
+					best = d;
+					name = &n.name;
+				}
+			}
+			return name != nullptr ? *name : std::string();
+		};
+		task.sourceParkingWaypointName = nearest(self->GetWorldTM().Translation());
+		task.targetParkingWaypointName = nearest(target->GetWorldTM().Translation());
+		if (!task.sourceParkingWaypointName.empty() && !task.targetParkingWaypointName.empty() &&
+			task.sourceParkingWaypointName != task.targetParkingWaypointName)
+			task.travelMode = RoutineTravelMode::DriveFirst;
+		else
+		{
+			task.sourceParkingWaypointName.clear();
+			task.targetParkingWaypointName.clear();
+		}
+	}
+
+	_errandTarget = targetEntityName;
+	_errandStatus = kErrandQueued;
+	EnqueueTask(task);
+	LOG_INFO("RoutineAgent: '%s' errand to %s (%s)", self->GetName().c_str(), targetEntityName.c_str(),
+		task.travelMode == RoutineTravelMode::DriveFirst ? "drive" : "walk");
+	return true;
+}
+
+HexEngine::IRoutineAgentState::ErrandStatus RoutineAgentComponent::GetErrandStatus() const
+{
+	return _errandStatus;
+}
+
+void RoutineAgentComponent::ClearErrand()
+{
+	if (!_errandTarget.empty())
+	{
+		const std::string target = _errandTarget;
+		_taskQueue.erase(std::remove_if(_taskQueue.begin(), _taskQueue.end(),
+			[&](const RoutineTaskSpec& t) { return t.reason == kErrandReason && t.targetEntityName == target; }), _taskQueue.end());
+	}
+	_errandTarget.clear();
+	_errandStatus = kErrandNone;
 }
 
 bool RoutineAgentComponent::WorkplaceOffersService(const std::string& tag) const
