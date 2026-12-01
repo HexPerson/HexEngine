@@ -27,6 +27,11 @@ struct DeviceData
 	DXGI_SWAP_CHAIN_DESC swapchainDesc;
 	DXGI_FORMAT backbufferFormat = DXGI_FORMAT_UNKNOWN;
 	bool hdrOutputActive = false;
+	// A forced ResizeBuffers (after a fullscreen transition) that DXGI refused -
+	// at startup Streamline's proxy still holds back-buffer refs until the first
+	// Presents - is retried after each Present until it takes (or gives up).
+	bool rebuildPending = false;
+	int32_t rebuildAttempts = 0;
 };
 class GraphicsDeviceD3D11 : public HexEngine::IGraphicsDevice
 {
@@ -228,6 +233,12 @@ public:
 	virtual void EndFrame(HexEngine::Window* window) override;
 	virtual bool RequestBackBufferCapture(const std::wstring& absolutePath) override;
 	virtual int32_t GetBackBufferCaptureState() const override { return _bbCaptureState.load(); }
+	virtual bool SetExclusiveFullscreen(HexEngine::Window* window, bool exclusive, uint32_t width, uint32_t height) override;
+	virtual bool IsExclusiveFullscreen(HexEngine::Window* window) override;
+	// Resize's body. force = ResizeBuffers even at the same size: required after
+	// every SetFullscreenState on a flip-model (HDR) swap chain.
+	void ResizeSwapChain(HexEngine::Window* window, uint32_t width, uint32_t height, bool force);
+	void RebuildBuffersAfterTransition(HexEngine::Window* window);
 
 	virtual void SetViewports(const std::vector<HexEngine::Viewport>& viewports) override;
 	virtual void SetViewport(const HexEngine::Viewport& viewport) override;

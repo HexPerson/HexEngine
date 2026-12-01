@@ -8,6 +8,9 @@
 
 namespace HexEngine
 {
+	// Defined below OnMouseDown; the WndProc (WM_MOUSEMOVE) uses it first.
+	static void WindowToGamePixels(bool hasCustomViewport, int32_t& x, int32_t& y);
+
 	HVar in_pitchSensitivity("in_pitchSensitivity", "The mouse input sensitivity on the pitch axis", 1.0f, 0.01f, 10.0f);
 	HVar in_yawSensitivity("in_yawSensitivity", "The mouse input sensitivity on the yaw axis", 1.0f, 0.01f, 10.0f);
 	HVar in_mouseSmoothing("in_mouseSmoothing", "Enable or disable mouse smoothing", true, false, true);
@@ -368,7 +371,9 @@ namespace HexEngine
 				//int16_t mX = LOWORD(lParam);
 				//int16_t mY = HIWORD(lParam);
 				//ClientToScreen(hWnd, &point);
-				SetMousePosition(point.x, point.y, true);
+				int32_t gx = point.x, gy = point.y;
+				WindowToGamePixels(_hasCustomVP, gx, gy);
+				SetMousePosition(gx, gy, true);
 			}
 			break;
 		}
@@ -508,8 +513,45 @@ namespace HexEngine
 		FireEvent(InputEvent::KeyUp, &data);
 	}
 
+	// Lock-mode re-centre: the cursor sits at the window's centre. With a
+	// borderless render size below the desktop's the game's size isn't the
+	// window's, so centre on the client area instead (the cursor is hidden; this
+	// keeps it inside the window and stops it reappearing off-centre).
+	static void CenterCursorInWindow(uint32_t gameWidth, uint32_t gameHeight)
+	{
+		int32_t cx = (int32_t)gameWidth / 2, cy = (int32_t)gameHeight / 2;
+		int32_t renderW = 0, renderH = 0;
+		if (Window* win = Window::GetMainWindow(); win != nullptr && win->GetRenderSizeOverride(renderW, renderH))
+		{
+			POINT c = { win->GetClientWidth() / 2, win->GetClientHeight() / 2 };
+			ClientToScreen(win->GetHandle(), &c);
+			cx = c.x;
+			cy = c.y;
+		}
+		SetCursorPos(cx, cy);
+	}
+
+	// Borderless below the desktop resolution renders smaller than the window and
+	// DXGI stretches it: window-pixel mouse positions -> the game's pixels. Not with
+	// a custom input viewport (play-in-editor), which has its own mapping.
+	static void WindowToGamePixels(bool hasCustomViewport, int32_t& x, int32_t& y)
+	{
+		if (hasCustomViewport)
+			return;
+		Window* win = Window::GetMainWindow();
+		int32_t renderW = 0, renderH = 0;
+		if (win == nullptr || !win->GetRenderSizeOverride(renderW, renderH))
+			return;
+		const int32_t clientW = win->GetClientWidth(), clientH = win->GetClientHeight();
+		if (clientW <= 0 || clientH <= 0)
+			return;
+		x = (int32_t)((int64_t)x * renderW / clientW);
+		y = (int32_t)((int64_t)y * renderH / clientH);
+	}
+
 	void InputSystem::OnMouseDown(int32_t key, int32_t x, int32_t y)
 	{
+		WindowToGamePixels(_hasCustomVP, x, y);
 		InputData data;
 		data.MouseDown.button = key;		
 
@@ -912,7 +954,7 @@ namespace HexEngine
 
 		if (g_pEnv->GetHasFocus() && g_pEnv->IsEditorMode() == false && _mouseLockMode == MouseLockMode::Locked)
 		{
-			SetCursorPos(width / 2, height / 2);
+			CenterCursorInWindow(width, height);
 
 			_mouseX = width / 2;
 			_mouseY = height / 2;
@@ -1110,7 +1152,7 @@ namespace HexEngine
 
 			uint32_t width, height;
 			g_pEnv->GetScreenSize(width, height);
-			SetCursorPos(width / 2, height / 2);
+			CenterCursorInWindow(width, height);
 
 			_mouseX = width / 2;
 			_mouseY = height / 2;

@@ -17,14 +17,36 @@
 static std::shared_ptr<HexEngine::AssetPackage> g_gameDataPackage;
 static HexEngine::FileSystem* g_gameDataDiskFs = nullptr;
 
-// Auto-mounts the game's data so resource loads find their assets. Two
-// scenarios:
-//   1. Shipped game next to GameData.pkg -> mount the pkg under the
+// True when `dir` holds anything besides the AssetPackages folder. An exported
+// or dev Build/Data/ normally contains only AssetPackages/ (EngineAssets.pkg,
+// GameData.pkg), which is not loose game data.
+static bool HasLooseGameData(const fs::path& dir)
+{
+	std::error_code ec;
+	if (!fs::is_directory(dir, ec))
+		return false;
+
+	for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+	{
+		if (_wcsicmp(it->path().filename().c_str(), L"AssetPackages") != 0)
+			return true;
+	}
+	return false;
+}
+
+// Auto-mounts the game's data so resource loads find their assets. Three
+// scenarios, in order:
+//   1. Exported / shipped game next to GameData.pkg -> mount the pkg under the
 //      "GameData" filesystem name; resource loads stream from the package.
-//   2. Dev / loose-asset launch with a Data/ folder next to the exe ->
-//      mount that folder as a regular FileSystem under "GameData". The
-//      editor takes a different path (Editor.cpp creates a "GameData"
-//      FileSystem rooted at the project folder), so neither double-mounts.
+//   2. Loose Data/ folder next to the exe -> mount it as a regular FileSystem
+//      under "GameData".
+//   3. Dev run from a game project's Build/ folder (Visual Studio F5 on the
+//      game project launches <Build>/<Game>.exe) with no pkg yet -> mount the
+//      PROJECT's own Data/ (<Build>/../Data). The game's post-build step no
+//      longer copies the project Data/ into Build/, so this is how a dev run
+//      finds it without a duplicate loose copy.
+// The editor takes a different path (Editor.cpp creates a "GameData"
+// FileSystem rooted at the project folder), so none of these double-mounts.
 static void MountGameData()
 {
 	if (HexEngine::g_pEnv == nullptr)
@@ -56,12 +78,29 @@ static void MountGameData()
 	}
 
 	const fs::path looseDataDir = exeDir / L"Data";
-	if (fs::exists(looseDataDir) && fs::is_directory(looseDataDir))
+	if (HasLooseGameData(looseDataDir))
 	{
 		g_gameDataDiskFs = new HexEngine::FileSystem(L"GameData");
 		g_gameDataDiskFs->SetBaseDirectory(exeDir);
 		HexEngine::g_pEnv->GetResourceSystem().AddFileSystem(g_gameDataDiskFs);
 		LOG_INFO("Loading game data from loose directory '%S'", looseDataDir.wstring().c_str());
+		return;
+	}
+
+	// Game project layout: <project>/Build/<Game>.exe with <project>/Data and
+	// <project>/Code beside Build. Requiring Code/ keeps this to a development
+	// checkout; an installed game never has it.
+	const fs::path projectDir = exeDir.parent_path();
+	std::error_code ec;
+	if (!projectDir.empty() && projectDir != exeDir &&
+		fs::is_directory(projectDir / L"Code", ec) &&
+		HasLooseGameData(projectDir / L"Data"))
+	{
+		g_gameDataDiskFs = new HexEngine::FileSystem(L"GameData");
+		g_gameDataDiskFs->SetBaseDirectory(projectDir);
+		HexEngine::g_pEnv->GetResourceSystem().AddFileSystem(g_gameDataDiskFs);
+		LOG_INFO("No GameData.pkg next to the executable; loading game data from the project folder '%S' (dev run)",
+			(projectDir / L"Data").wstring().c_str());
 		return;
 	}
 

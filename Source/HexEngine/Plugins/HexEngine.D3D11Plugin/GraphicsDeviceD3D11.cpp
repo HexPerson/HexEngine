@@ -385,6 +385,14 @@ void GraphicsDeviceD3D11::Destroy()
 	for (auto& device : _deviceData)
 	{
 		SAFE_DELETE(device.second.backbuffer);
+		// A swap chain must not be released in exclusive fullscreen (DXGI raises an
+		// exception and the monitor can stay in the game's mode).
+		if (device.second.swapchain != nullptr)
+		{
+			BOOL fullscreen = FALSE;
+			if (SUCCEEDED(device.second.swapchain->GetFullscreenState(&fullscreen, nullptr)) && fullscreen)
+				device.second.swapchain->SetFullscreenState(FALSE, nullptr);
+		}
 		SAFE_RELEASE(device.second.swapchain);
 	}
 
@@ -419,9 +427,9 @@ bool GraphicsDeviceD3D11::AttachToWindow(HexEngine::Window* window)
 	HRESULT hr;
 
 	const DisplayHdrInfo displayHdr = QueryDisplayHdrInfo(_dxgiAdapter, window->GetHandle());
-	const bool hdrOutputActive = r_hdrOutput._val.b && displayHdr.hdrSupported;
+	bool hdrOutputActive = r_hdrOutput._val.b && displayHdr.hdrSupported;
 	_displayPeakNits = displayHdr.maxLuminance;  // cached for GetDisplayPeakNits()
-	const DXGI_FORMAT backbufferFormat = GetPresentationFormat(hdrOutputActive);
+	DXGI_FORMAT backbufferFormat = GetPresentationFormat(hdrOutputActive);
 
 	UINT quality = 0;
 	_device->CheckMultisampleQualityLevels(backbufferFormat, MsaaLevel, &quality);
@@ -455,9 +463,83 @@ bool GraphicsDeviceD3D11::AttachToWindow(HexEngine::Window* window)
 	sd.SampleDesc.Quality = hdrOutputActive || quality == 0 ? 0 : quality - 1;
 	sd.Windowed = !fullscreen;
 	sd.SwapEffect = hdrOutputActive ? DXGI_SWAP_EFFECT_FLIP_DISCARD : DXGI_SWAP_EFFECT_DISCARD;
-	sd.Flags = fullscreen ? DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH : 0;
+	// ALLOW_MODE_SWITCH on windowed swap chains too: the game can switch to
+	// exclusive fullscreen at runtime (SetExclusiveFullscreen), and the flag is
+	// what lets that change the monitor's mode. Harmless while windowed (Alt+Enter
+	// is off, MakeWindowAssociation below), and ResizeBuffers keeps the live flags.
+	sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
 
-	CHECK_HR(_dxgiFactory->CreateSwapChain(_device, &sd, &device.swapchain));
+	// Create the swap chain, falling back step by step rather than carrying on
+	// with a null one (which crashed straight after, at GetBuffer). A GPU or
+	// driver swap changes what the display path accepts - HDR flip model,
+	// exclusive fullscreen - and DXGI only says no with an HRESULT.
+	auto describe = [](const DXGI_SWAP_CHAIN_DESC& d)
+	{
+		char text[192];
+		snprintf(text, sizeof(text), "%ux%u fmt %d, %s, %s, msaa %u, flags 0x%X",
+			d.BufferDesc.Width, d.BufferDesc.Height, (int)d.BufferDesc.Format,
+			d.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD ? "flip-discard" : "discard",
+			d.Windowed ? "windowed" : "fullscreen", d.SampleDesc.Count, d.Flags);
+		return std::string(text);
+	};
+	// (With Streamline loaded, DLSS / NGX initialises inside this first call;
+	// Streamline::Create checks CUDA is usable beforehand, since NGX crashes
+	// in the driver without it.)
+	hr = _dxgiFactory->CreateSwapChain(_device, &sd, &device.swapchain);
+	if (FAILED(hr) && hdrOutputActive)
+	{
+		// 1) HDR flip model refused: plain SDR blt model.
+		LOG_WARN("CreateSwapChain failed (0x%X) for HDR output [%s]; retrying in SDR", hr, describe(sd).c_str());
+		hdrOutputActive = false;
+		backbufferFormat = GetPresentationFormat(false);
+		quality = 0;
+		_device->CheckMultisampleQualityLevels(backbufferFormat, MsaaLevel, &quality);
+		sd.BufferDesc.Format = backbufferFormat;
+		sd.SampleDesc.Count = MsaaLevel;
+		sd.SampleDesc.Quality = quality == 0 ? 0 : quality - 1;
+		sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+		hr = _dxgiFactory->CreateSwapChain(_device, &sd, &device.swapchain);
+	}
+	if (FAILED(hr) && sd.Windowed == FALSE)
+	{
+		// 2) Exclusive fullscreen refused: windowed.
+		LOG_WARN("CreateSwapChain failed (0x%X) [%s]; retrying windowed", hr, describe(sd).c_str());
+		sd.Windowed = TRUE;
+		sd.Flags = 0;
+		hr = _dxgiFactory->CreateSwapChain(_device, &sd, &device.swapchain);
+	}
+	if (FAILED(hr))
+	{
+		// 3) The factory that owns the device's adapter (DXGI requires a swap
+		// chain's factory to be the adapter's parent; a separately created one
+		// usually works, but not on every driver / interposer combination).
+		LOG_WARN("CreateSwapChain failed (0x%X) [%s]; retrying with the adapter's own factory", hr, describe(sd).c_str());
+		IDXGIFactory1* adapterFactory = nullptr;
+		if (_dxgiAdapter != nullptr &&
+			SUCCEEDED(_dxgiAdapter->GetParent(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&adapterFactory))) && adapterFactory != nullptr)
+		{
+			hr = adapterFactory->CreateSwapChain(_device, &sd, &device.swapchain);
+			if (SUCCEEDED(hr))
+			{
+				SAFE_RELEASE(_dxgiFactory);
+				_dxgiFactory = adapterFactory;	// keep using it (MakeWindowAssociation, resize)
+				adapterFactory = nullptr;
+			}
+			SAFE_RELEASE(adapterFactory);
+		}
+	}
+	if (FAILED(hr) || device.swapchain == nullptr)
+	{
+		DXGI_ADAPTER_DESC adapterDesc = {};
+		if (_dxgiAdapter != nullptr)
+			_dxgiAdapter->GetDesc(&adapterDesc);
+		char adapterName[128] = {};
+		WideCharToMultiByte(CP_UTF8, 0, adapterDesc.Description, -1, adapterName, sizeof(adapterName) - 1, nullptr, nullptr);
+		LOG_CRIT("CreateSwapChain failed: 0x%X [%s] on '%s' (device removed reason 0x%X)", hr, describe(sd).c_str(),
+			adapterName, _device != nullptr ? _device->GetDeviceRemovedReason() : 0);
+		return false;
+	}
+	LOG_INFO("Swap chain: %s%s", describe(sd).c_str(), hdrOutputActive ? ", HDR scRGB" : "");
 
 	if (sd.Windowed == FALSE)
 	{
@@ -490,7 +572,10 @@ bool GraphicsDeviceD3D11::AttachToWindow(HexEngine::Window* window)
 
 	device.backbuffer = new Texture2D;
 	device.backbuffer->_renderTargetView = renderTargetView;
-	renderTargetView->AddRef();
+	// No AddRef: Create* already returned the one reference the wrapper owns, and
+	// Texture2D::Destroy releases once. The extra AddRef leaked every back-buffer
+	// view, which kept the swap chain's buffer referenced so ResizeBuffers always
+	// failed with DXGI_ERROR_INVALID_CALL (and the exclusive-fullscreen picture froze).
 
 	device.backbuffer->_format = rtvDesc.Format;
 	device.backbuffer->_width = sd.BufferDesc.Width;
@@ -509,14 +594,167 @@ bool GraphicsDeviceD3D11::AttachToWindow(HexEngine::Window* window)
 	CHECK_HR(_device->CreateShaderResourceView(pBackBuffer, &srvDesc, &renderTargetSRV));
 
 	device.backbuffer->_shaderResourceView = renderTargetSRV;
-	renderTargetSRV->AddRef();
+	// (no AddRef: see the render-target view above)
 
 	pBackBuffer->Release();
 
 	return CreateInternal();
 }
 
+// After SetFullscreenState / a fullscreen mode change, ResizeBuffers to the
+// window's client size even when it did not change (see ResizeSwapChain).
+// Runs on the main thread from Window::Update, between frames.
+static void GetWindowClientSize(HexEngine::Window* window, uint32_t& w, uint32_t& h)
+{
+	RECT rc = {};
+	w = h = 0;
+	if (window != nullptr && GetClientRect(window->GetHandle(), &rc))
+	{
+		w = (uint32_t)std::max<LONG>(0, rc.right - rc.left);
+		h = (uint32_t)std::max<LONG>(0, rc.bottom - rc.top);
+	}
+	// Borderless below the desktop resolution: the buffers are the render size.
+	int32_t renderW = 0, renderH = 0;
+	if (window != nullptr && window->GetRenderSizeOverride(renderW, renderH))
+	{
+		w = (uint32_t)renderW;
+		h = (uint32_t)renderH;
+	}
+}
+
+void GraphicsDeviceD3D11::RebuildBuffersAfterTransition(HexEngine::Window* window)
+{
+	uint32_t w = 0, h = 0;
+	GetWindowClientSize(window, w, h);
+	if (w == 0 || h == 0)
+	{
+		LOG_WARN("Fullscreen transition: window has no client area; buffers not rebuilt");
+		return;
+	}
+	ResizeSwapChain(window, w, h, true);
+	auto it = _deviceData.find(window);
+	if (it != _deviceData.end() && !it->second.rebuildPending && it->second.rebuildAttempts == 0)
+		LOG_INFO("Fullscreen transition: swap chain buffers rebuilt at %ux%u", w, h);
+}
+
+bool GraphicsDeviceD3D11::IsExclusiveFullscreen(HexEngine::Window* window)
+{
+	auto it = _deviceData.find(window);
+	if (it == _deviceData.end() || it->second.swapchain == nullptr)
+		return false;
+	BOOL fullscreen = FALSE;
+	return SUCCEEDED(it->second.swapchain->GetFullscreenState(&fullscreen, nullptr)) && fullscreen == TRUE;
+}
+
+bool GraphicsDeviceD3D11::SetExclusiveFullscreen(HexEngine::Window* window, bool exclusive, uint32_t width, uint32_t height)
+{
+	auto it = _deviceData.find(window);
+	if (it == _deviceData.end() || it->second.swapchain == nullptr)
+	{
+		LOG_WARN("SetExclusiveFullscreen: no swap chain for this window");
+		return false;
+	}
+	IDXGISwapChain* swapchain = it->second.swapchain;
+
+	BOOL isFullscreen = FALSE;
+	swapchain->GetFullscreenState(&isFullscreen, nullptr);
+
+	if (!exclusive)
+	{
+		if (!isFullscreen)
+			return true;
+		// DXGI restores the desktop mode; the WM_SIZE it sends resizes the buffers.
+		const HRESULT hr = swapchain->SetFullscreenState(FALSE, nullptr);
+		if (FAILED(hr))
+		{
+			LOG_WARN("Leaving exclusive fullscreen failed (0x%X)", (uint32_t)hr);
+			return false;
+		}
+		RebuildBuffersAfterTransition(window);
+		LOG_INFO("Left exclusive fullscreen");
+		return true;
+	}
+
+	if (width == 0 || height == 0)
+		return false;
+
+	// The monitor mode: this size at the highest refresh rate the output offers.
+	// Format UNKNOWN keeps the swap chain's own (scRGB under HDR).
+	DXGI_MODE_DESC mode = {};
+	mode.Width = width;
+	mode.Height = height;
+	mode.Format = DXGI_FORMAT_UNKNOWN;
+	{
+		std::vector<HexEngine::ScreenDisplayMode> modes;
+		double best = 0.0;
+		if (GetSupportedDisplayModes(modes))
+		{
+			for (const auto& m : modes)
+			{
+				if ((uint32_t)m.width != width || (uint32_t)m.height != height || m.refresh.denominator <= 0)
+					continue;
+				const double hz = (double)m.refresh.numerator / (double)m.refresh.denominator;
+				if (hz > best)
+				{
+					best = hz;
+					mode.RefreshRate.Numerator = (UINT)m.refresh.numerator;
+					mode.RefreshRate.Denominator = (UINT)m.refresh.denominator;
+				}
+			}
+		}
+		if (best <= 0.0)
+			LOG_WARN("The monitor lists no %ux%u mode; DXGI picks the closest", width, height);
+	}
+
+	// Windowed, ResizeTarget sizes the window's client area to the mode;
+	// fullscreen, it switches the monitor's mode. So: once before (the window
+	// matches), and once after entering (the mode is exactly this one, not
+	// whatever DXGI derived from the window).
+	HRESULT hr = swapchain->ResizeTarget(&mode);
+	if (FAILED(hr))
+		LOG_WARN("ResizeTarget(%ux%u) failed (0x%X)", width, height, (uint32_t)hr);
+
+	if (!isFullscreen)
+	{
+		// Fails with DXGI_ERROR_NOT_CURRENTLY_AVAILABLE when the window isn't in
+		// the foreground or another app holds the output.
+		hr = swapchain->SetFullscreenState(TRUE, nullptr);
+		if (FAILED(hr))
+		{
+			LOG_WARN("SetFullscreenState(TRUE) failed (0x%X)", (uint32_t)hr);
+			return false;
+		}
+		hr = swapchain->ResizeTarget(&mode);
+		if (FAILED(hr))
+			LOG_WARN("ResizeTarget(%ux%u) in fullscreen failed (0x%X)", width, height, (uint32_t)hr);
+	}
+
+	// Always, including a mode change while already exclusive: the WM_SIZE
+	// path skips a same-size resize, and flip model needs the ResizeBuffers.
+	RebuildBuffersAfterTransition(window);
+
+	IDXGIOutput* output = nullptr;
+	if (SUCCEEDED(swapchain->GetContainingOutput(&output)) && output != nullptr)
+	{
+		DXGI_OUTPUT_DESC desc = {};
+		if (SUCCEEDED(output->GetDesc(&desc)))
+		{
+			LOG_INFO("Exclusive fullscreen: output %ldx%ld (asked %ux%u @ %.2f Hz)",
+				desc.DesktopCoordinates.right - desc.DesktopCoordinates.left,
+				desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top, width, height,
+				mode.RefreshRate.Denominator > 0 ? (double)mode.RefreshRate.Numerator / (double)mode.RefreshRate.Denominator : 0.0);
+		}
+		output->Release();
+	}
+	return true;
+}
+
 void GraphicsDeviceD3D11::Resize(HexEngine::Window* window, uint32_t width, uint32_t height)
+{
+	ResizeSwapChain(window, width, height, false);
+}
+
+void GraphicsDeviceD3D11::ResizeSwapChain(HexEngine::Window* window, uint32_t width, uint32_t height, bool force)
 {
 	auto it = _deviceData.find(window);
 
@@ -546,6 +784,12 @@ void GraphicsDeviceD3D11::Resize(HexEngine::Window* window, uint32_t width, uint
 	// first release and died with DXGI_ERROR_INVALID_CALL. Intermittently:
 	// under a debugger startup is slow enough that the first Present wins
 	// the race, which is why the crash only reproduced on cold launches.
+	//
+	// Not after a fullscreen transition (force): a flip-model swap chain must
+	// ResizeBuffers after SetFullscreenState, same size or not, or its buffers
+	// are never scanned out - the picture freezes while the game runs on
+	// (borderless 3840x2160 -> exclusive 3840x2160 did exactly that).
+	if (!force)
 	{
 		DXGI_SWAP_CHAIN_DESC currentDesc = {};
 		if (device.backbuffer != nullptr &&
@@ -610,7 +854,42 @@ void GraphicsDeviceD3D11::Resize(HexEngine::Window* window, uint32_t width, uint
 	}
 
 	const HRESULT resizeHr = device.swapchain->ResizeBuffers(device.swapchainDesc.BufferCount, width, height, device.swapchainDesc.BufferDesc.Format, device.swapchainDesc.Flags);
-	if (FAILED(resizeHr))
+	if (force)
+	{
+		if (SUCCEEDED(resizeHr))
+		{
+			device.rebuildPending = false;
+			device.rebuildAttempts = 0;
+		}
+		else
+		{
+			// Not fatal: the old buffers are intact. Re-wrap them (below, at their
+			// real size) and try again after the next Present (EndFrame).
+			++device.rebuildAttempts;
+			device.rebuildPending = device.rebuildAttempts < 30;
+			if (device.rebuildPending)
+			{
+				LOG_WARN("Forced ResizeBuffers(%ux%u) refused (0x%08X, attempt %d); retrying after the next Present",
+						 width, height, (uint32_t)resizeHr, device.rebuildAttempts);
+			}
+			else
+			{
+				LOG_WARN("Forced ResizeBuffers(%ux%u) still refused (0x%08X) after %d attempts; giving up",
+						 width, height, (uint32_t)resizeHr, device.rebuildAttempts);
+			}
+
+			if (liveDesc.BufferDesc.Width > 0 && liveDesc.BufferDesc.Height > 0)
+			{
+				width = liveDesc.BufferDesc.Width;
+				height = liveDesc.BufferDesc.Height;
+				device.swapchainDesc.BufferDesc.Width = width;
+				device.swapchainDesc.BufferDesc.Height = height;
+				_bbufferWidth = width;
+				_bbufferHeight = height;
+			}
+		}
+	}
+	else if (FAILED(resizeHr))
 	{
 		// DXGI_ERROR_INVALID_CALL here means something STILL holds a backbuffer
 		// reference despite the ClearState/Flush/wrapper-release above - i.e. a
@@ -694,7 +973,10 @@ void GraphicsDeviceD3D11::Resize(HexEngine::Window* window, uint32_t width, uint
 			}
 		}
 	}
-	CHECK_HR(resizeHr);
+	if (!force)
+	{
+		CHECK_HR(resizeHr);
+	}
 	ConfigureSwapChainColorSpace(device.swapchain, device.hdrOutputActive);
 
 	ID3D11Texture2D* pBackBuffer = nullptr;
@@ -713,7 +995,10 @@ void GraphicsDeviceD3D11::Resize(HexEngine::Window* window, uint32_t width, uint
 
 	device.backbuffer = new Texture2D;
 	device.backbuffer->_renderTargetView = renderTargetView;
-	renderTargetView->AddRef();
+	// No AddRef: Create* already returned the one reference the wrapper owns, and
+	// Texture2D::Destroy releases once. The extra AddRef leaked every back-buffer
+	// view, which kept the swap chain's buffer referenced so ResizeBuffers always
+	// failed with DXGI_ERROR_INVALID_CALL (and the exclusive-fullscreen picture froze).
 
 	device.backbuffer->_format = rtvDesc.Format;
 	device.backbuffer->_width = width;
@@ -732,7 +1017,7 @@ void GraphicsDeviceD3D11::Resize(HexEngine::Window* window, uint32_t width, uint
 	CHECK_HR(_device->CreateShaderResourceView(pBackBuffer, &srvDesc, &renderTargetSRV));
 
 	device.backbuffer->_shaderResourceView = renderTargetSRV;
-	renderTargetSRV->AddRef();
+	// (no AddRef: see the render-target view above)
 
 	pBackBuffer->Release();
 
@@ -3034,19 +3319,39 @@ void GraphicsDeviceD3D11::EndFrame(HexEngine::Window* window)
 
 	// Finally present the scene
 	//
-	if (r_vsync._val.i32 == 0)
-	{
-		CHECK_HR(it->second.swapchain->Present(0, 0));
-	}
-	else if (r_vsync._val.i32 == 1)
-	{
-		CHECK_HR(it->second.swapchain->Present(1, 0));
-	}
+	UINT syncInterval = 0;
+	if (r_vsync._val.i32 == 1)
+		syncInterval = 1;
 	else if (r_vsync._val.i32 == 2)
+		syncInterval = HexEngine::g_pEnv->_timeManager->_frameCount % 2 == 0 ? 1 : 0;
+	const HRESULT presentHr = it->second.swapchain->Present(syncInterval, 0);
+	CHECK_HR(presentHr);
+	// Status codes (DXGI_STATUS_OCCLUDED, MODE_CHANGE_IN_PROGRESS, ...) count as
+	// success, yet mean nothing reached the screen: log each change of status so
+	// a frozen picture says why.
 	{
-		CHECK_HR(it->second.swapchain->Present(HexEngine::g_pEnv->_timeManager->_frameCount % 2 == 0, 0));
+		static HRESULT s_lastPresentHr = S_OK;
+		if (presentHr != s_lastPresentHr)
+		{
+			LOG_INFO("Present status 0x%X (was 0x%X)", (uint32_t)presentHr, (uint32_t)s_lastPresentHr);
+			s_lastPresentHr = presentHr;
+		}
 	}
 	UnbindAllPixelShaderResources();
+
+	// A refused post-fullscreen ResizeBuffers: retry now, between frames, with
+	// one more Present behind it.
+	if (it->second.rebuildPending)
+	{
+		uint32_t w = 0, h = 0;
+		GetWindowClientSize(window, w, h);
+		if (w > 0 && h > 0)
+		{
+			ResizeSwapChain(window, w, h, true);
+			if (!it->second.rebuildPending && it->second.rebuildAttempts == 0)
+				LOG_INFO("Fullscreen transition: swap chain buffers rebuilt at %ux%u (retry)", w, h);
+		}
+	}
 }
 
 void GraphicsDeviceD3D11::SetViewports(const std::vector<HexEngine::Viewport>& viewports)

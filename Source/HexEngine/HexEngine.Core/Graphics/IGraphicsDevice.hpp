@@ -576,6 +576,20 @@ namespace HexEngine
 		virtual bool RequestBackBufferCapture(const std::wstring& absolutePath) { (void)absolutePath; return false; }
 		virtual int32_t GetBackBufferCaptureState() const { return -1; }
 
+		/** @brief Enters or leaves exclusive fullscreen for a window's swap chain.
+		 * Entering switches the monitor to its width x height mode (highest
+		 * refresh rate); the WM_SIZE that follows resizes the buffers. Returns
+		 * false when the backend can't (Window::RequestDisplaySettings then falls
+		 * back to borderless). Called by Window at the start of a frame, never
+		 * mid-render. (Declared after every other virtual: vtable layout unchanged.) */
+		virtual bool SetExclusiveFullscreen(Window* window, bool exclusive, uint32_t width, uint32_t height)
+		{
+			(void)window; (void)exclusive; (void)width; (void)height;
+			return false;
+		}
+		/** @brief True while the window's swap chain holds exclusive fullscreen. */
+		virtual bool IsExclusiveFullscreen(Window* window) { (void)window; return false; }
+
 		/** @brief True when the swapchain is the scRGB float format (HDR output
 		 * active). Display-output shader selection keys on this; one definition
 		 * replacing the format check that had been duplicated across

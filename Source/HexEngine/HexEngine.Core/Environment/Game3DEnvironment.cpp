@@ -1154,6 +1154,22 @@ namespace HexEngine
 		if (width == 0 || height == 0)
 			return;
 
+		// Keep the Window's cached sizes current (GetClientWidth / GetAspectRatio;
+		// runtime display changes read them).
+		if (window != nullptr)
+		{
+			window->RecalculateWindowSize();
+			// Borderless below the desktop resolution: the window covers the monitor
+			// but everything renders at the chosen size (DXGI stretches it).
+			int32_t renderW = 0, renderH = 0;
+			if (window->GetRenderSizeOverride(renderW, renderH))
+			{
+				width = (uint32_t)renderW;
+				height = (uint32_t)renderH;
+				LOG_DEBUG("Rendering at %ux%u in a %dx%d window", width, height, window->GetClientWidth(), window->GetClientHeight());
+			}
+		}
+
 		_windowWidth = width;
 		_windowHeight = height;
 
