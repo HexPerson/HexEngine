@@ -86,15 +86,16 @@
 	<PostBuildEvent>
       <Command>mkdir "$(OutDir)Plugins\"
 mkdir "$(OutDir)Bin\"
-mkdir "$(OutDir)Data\"
-mkdir "$(OutDir)Data\Shaders"
 copy "$(HexEngineRuntimeDir)Bin\*.dll" "$(OutDir)Bin\*.dll" &gt;nul
 copy "$(HexEngineRuntimeDir)Plugins\*.dll" "$(OutDir)Plugins\*.dll" &gt;nul
 copy "$(HexEngineRuntimeDir)HexEngine.Launcher.exe" "$(OutDir)\<$NAME>.exe" &gt;nul
 copy "$(HexEngineRuntimeDir)HexEngine.Core.dll" "$(OutDir)HexEngine.Core.dll" &gt;nul
 
-xcopy "$(ProjectDir)Shaders\Compiled\" "$(SolutionDir)..\Data\Shaders\" /e /s /y &gt;nul
-xcopy "$(SolutionDir)..\Data\" "$(OutDir)Data\" /e /s /y &gt;nul</Command>
+rem Game data is NOT copied into $(OutDir). The editor reads the project's Data\ folder directly,
+rem a VS (F5) run of the launcher falls back to it, and an exported build ships
+rem Data\AssetPackages\GameData.pkg instead. Compiled game shaders go into the project's
+rem Data\Shaders so the editor sees them and the export packs them.
+if exist "$(ProjectDir)Shaders\Compiled\" xcopy "$(ProjectDir)Shaders\Compiled\" "$(SolutionDir)..\Data\Shaders\" /e /s /y &gt;nul</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -120,15 +121,16 @@ xcopy "$(SolutionDir)..\Data\" "$(OutDir)Data\" /e /s /y &gt;nul</Command>
 	<PostBuildEvent>
       <Command>mkdir "$(OutDir)Plugins\"
 mkdir "$(OutDir)Bin\"
-mkdir "$(OutDir)Data\"
-mkdir "$(OutDir)Data\Shaders"
 copy "$(HexEngineRuntimeDir)Bin\*.dll" "$(OutDir)Bin\*.dll" &gt;nul
 copy "$(HexEngineRuntimeDir)Plugins\*.dll" "$(OutDir)Plugins\*.dll" &gt;nul
 copy "$(HexEngineRuntimeDir)HexEngine.Launcher.exe" "$(OutDir)\<$NAME>.exe" &gt;nul
 copy "$(HexEngineRuntimeDir)HexEngine.Core.dll" "$(OutDir)HexEngine.Core.dll" &gt;nul
 
-xcopy "$(ProjectDir)Shaders\Compiled\" "$(SolutionDir)..\Data\Shaders\" /e /s /y &gt;nul
-xcopy "$(SolutionDir)..\Data\" "$(OutDir)Data\" /e /s /y &gt;nul</Command>
+rem Game data is NOT copied into $(OutDir). The editor reads the project's Data\ folder directly,
+rem a VS (F5) run of the launcher falls back to it, and an exported build ships
+rem Data\AssetPackages\GameData.pkg instead. Compiled game shaders go into the project's
+rem Data\Shaders so the editor sees them and the export packs them.
+if exist "$(ProjectDir)Shaders\Compiled\" xcopy "$(ProjectDir)Shaders\Compiled\" "$(SolutionDir)..\Data\Shaders\" /e /s /y &gt;nul</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>

@@ -504,6 +504,32 @@ namespace HexEditor
 		}
 
 		LOG_INFO("Asset package written to '%S'", resolvedOutput.wstring().c_str());
+
+		// An exported build ships GameData.pkg only: the launcher mounts the pkg
+		// and never reads loose files beside it. Older game project templates
+		// xcopy'd the whole project Data/ into Build/Data/ on every build, so
+		// flag any leftovers (anything but AssetPackages/) rather than shipping
+		// a second, unused copy of the game's data. Not deleted automatically.
+		if (outputPkg.empty())
+		{
+			const fs::path buildDataDir = resolvedOutput.parent_path().parent_path();
+			std::wstring stale;
+			for (fs::directory_iterator it(buildDataDir, ec), end; !ec && it != end; it.increment(ec))
+			{
+				const std::wstring name = it->path().filename().wstring();
+				if (_wcsicmp(name.c_str(), L"AssetPackages") == 0)
+					continue;
+				stale += (stale.empty() ? L"" : L", ") + name;
+			}
+
+			if (!stale.empty())
+			{
+				LOG_WARN("Build output '%S' still holds loose game data (%S) from an older post-build copy. "
+					"The exported game only reads Data/AssetPackages/GameData.pkg; delete these to avoid shipping a duplicate.",
+					buildDataDir.wstring().c_str(), stale.c_str());
+			}
+		}
+
 		return true;
 	}
 
