@@ -1,5 +1,7 @@
 [![CI Status](https://github.com/HexPerson/HexEngine/actions/workflows/windows-modern-build.yml/badge.svg)](https://github.com/HexPerson/HexEngine/actions/workflows/windows-modern-build.yml)
 
+![Logo](./images/cleaned_logo_preview.png)
+
 # HexEngine
 
 HexEngine is a C++ 3D game engine for Windows, built around an entity-component system, a plugin architecture and a real-time editor. It is developed in tandem with a full open-world city game, so most of its systems have been built for, and exercised by, a large and busy scene: hundreds of NPCs on daily routines, traffic, public transport, dynamic weather and day/night lighting.
