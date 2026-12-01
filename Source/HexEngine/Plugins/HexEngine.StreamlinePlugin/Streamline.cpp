@@ -10,6 +10,160 @@ void LogCallback(sl::LogType type, const char* msg)
 	LOG_DEBUG(msg);
 }
 
+// ---------------------------------------------------------------------------
+// CUDA preflight.
+//
+// DLSS on D3D11 runs its kernels through CUDA: NGX initialises inside the first
+// CreateSwapChain (via the Streamline interposer). When CUDA has no usable
+// device, the NVIDIA stack does not fail that init - it takes an access
+// violation in nvcuda64 and the app dies. So before Streamline is allowed to
+// load, make sure CUDA can see a GPU.
+//
+// The classic way to end up with no CUDA device on a working NVIDIA card is a
+// stale CUDA_VISIBLE_DEVICES (seen 2026-12-01: the variable still named a GPU
+// that had been removed from the machine; CUDA stops reading the list at the
+// first entry that doesn't exist, so the card that IS fitted became invisible).
+// Entries naming GPUs that aren't installed are dropped for this process only
+// (the user's setting is not touched); a list that keeps none is cleared.
+// ---------------------------------------------------------------------------
+namespace
+{
+	std::string TrimCopy(const std::string& s)
+	{
+		const size_t a = s.find_first_not_of(" \t");
+		if (a == std::string::npos)
+			return std::string();
+		const size_t b = s.find_last_not_of(" \t");
+		return s.substr(a, b - a + 1);
+	}
+
+	// Installed NVIDIA GPUs by NVML index -> UUID ("GPU-xxxxxxxx-..."). NVML
+	// ignores CUDA_VISIBLE_DEVICES, so it sees the real hardware. Empty when
+	// NVML isn't there (no NVIDIA driver).
+	std::vector<std::string> InstalledGpuUuids()
+	{
+		std::vector<std::string> uuids;
+		HMODULE nvml = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+		if (nvml == nullptr)
+			return uuids;
+		using FnInit = int(__cdecl*)();
+		using FnCount = int(__cdecl*)(unsigned int*);
+		using FnHandle = int(__cdecl*)(unsigned int, void**);
+		using FnUuid = int(__cdecl*)(void*, char*, unsigned int);
+		using FnShutdown = int(__cdecl*)();
+		auto init = reinterpret_cast<FnInit>(GetProcAddress(nvml, "nvmlInit_v2"));
+		auto count = reinterpret_cast<FnCount>(GetProcAddress(nvml, "nvmlDeviceGetCount_v2"));
+		auto handle = reinterpret_cast<FnHandle>(GetProcAddress(nvml, "nvmlDeviceGetHandleByIndex_v2"));
+		auto uuid = reinterpret_cast<FnUuid>(GetProcAddress(nvml, "nvmlDeviceGetUUID"));
+		auto shutdown = reinterpret_cast<FnShutdown>(GetProcAddress(nvml, "nvmlShutdown"));
+		if (init != nullptr && count != nullptr && handle != nullptr && uuid != nullptr && init() == 0)
+		{
+			unsigned int n = 0;
+			if (count(&n) == 0)
+			{
+				for (unsigned int i = 0; i < n; ++i)
+				{
+					void* dev = nullptr;
+					char buf[96] = {};
+					if (handle(i, &dev) == 0 && uuid(dev, buf, sizeof(buf)) == 0)
+						uuids.emplace_back(buf);
+				}
+			}
+			if (shutdown != nullptr)
+				shutdown();
+		}
+		FreeLibrary(nvml);
+		return uuids;
+	}
+
+	// Drop CUDA_VISIBLE_DEVICES entries that name GPUs which aren't installed.
+	// Must run before anything in the process calls cuInit (it reads the
+	// variable once).
+	void SanitizeCudaVisibleDevices()
+	{
+		char raw[1024] = {};
+		const DWORD len = GetEnvironmentVariableA("CUDA_VISIBLE_DEVICES", raw, sizeof(raw));
+		if (len == 0 || len >= sizeof(raw))
+			return;
+		const std::vector<std::string> installed = InstalledGpuUuids();
+		if (installed.empty())
+			return;	// can't tell what's fitted: leave it alone
+
+		std::vector<std::string> kept, dropped;
+		std::string list(raw);
+		size_t start = 0;
+		while (start <= list.size())
+		{
+			size_t end = list.find(',', start);
+			if (end == std::string::npos)
+				end = list.size();
+			const std::string entry = TrimCopy(list.substr(start, end - start));
+			start = end + 1;
+			if (entry.empty())
+				continue;
+			bool valid = false;
+			if (entry.find_first_not_of("0123456789") == std::string::npos)
+				valid = entry.size() < 6 && std::stoul(entry) < installed.size();	// an index
+			else
+				for (const auto& u : installed)	// a UUID (CUDA accepts a unique prefix)
+					if (u.compare(0, entry.size(), entry) == 0)
+						valid = true;
+			(valid ? kept : dropped).push_back(entry);
+		}
+		if (dropped.empty())
+			return;
+
+		std::string rebuilt;
+		for (const auto& k : kept)
+			rebuilt += (rebuilt.empty() ? "" : ",") + k;
+		std::string droppedText;
+		for (const auto& d : dropped)
+			droppedText += (droppedText.empty() ? "" : ", ") + d;
+		if (rebuilt.empty())
+		{
+			SetEnvironmentVariableA("CUDA_VISIBLE_DEVICES", nullptr);
+			LOG_WARN("CUDA_VISIBLE_DEVICES names no installed GPU (%s); ignoring it for this run. Remove or fix the variable "
+				"(System Properties > Environment Variables) - other CUDA apps are affected too.", droppedText.c_str());
+		}
+		else
+		{
+			SetEnvironmentVariableA("CUDA_VISIBLE_DEVICES", rebuilt.c_str());
+			LOG_WARN("CUDA_VISIBLE_DEVICES names GPUs that aren't installed (%s); using '%s' for this run. Fix the variable "
+				"(System Properties > Environment Variables) - other CUDA apps are affected too.", droppedText.c_str(), rebuilt.c_str());
+		}
+	}
+
+	// True when CUDA can see at least one device. `why` explains a false.
+	bool CudaUsable(std::string& why)
+	{
+		HMODULE cuda = LoadLibraryExW(L"nvcuda.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+		if (cuda == nullptr)
+		{
+			why = "nvcuda.dll not found (no NVIDIA driver)";
+			return false;
+		}
+		using FnInit = int(__stdcall*)(unsigned int);
+		using FnCount = int(__stdcall*)(int*);
+		auto init = reinterpret_cast<FnInit>(GetProcAddress(cuda, "cuInit"));
+		auto count = reinterpret_cast<FnCount>(GetProcAddress(cuda, "cuDeviceGetCount"));
+		bool ok = false;
+		if (init == nullptr || count == nullptr)
+			why = "nvcuda.dll is missing cuInit / cuDeviceGetCount";
+		else if (const int r = init(0); r != 0)
+			why = "cuInit failed with CUDA error " + std::to_string(r) + (r == 100 ? " (no CUDA-capable device visible)" : "");
+		else
+		{
+			int n = 0;
+			if (count(&n) != 0 || n <= 0)
+				why = "CUDA reports no devices";
+			else
+				ok = true;
+		}
+		// Deliberately not FreeLibrary'd: NGX uses the same nvcuda.dll later.
+		return ok;
+	}
+}
+
 bool Streamline::IsEnabled()
 {
 	// Backend re-check on each query. Create() runs at Game3DEnvironment line
@@ -47,6 +201,31 @@ bool Streamline::Create()
 		LOG_WARN("HexEngine.StreamlinePlugin: r_renderer=%d selected a non-D3D11 backend; standing down (per-backend port pending).",
 			HexEngine::r_renderer._val.i32);
 		return false;
+	}
+
+	// Developer opt-out.
+	{
+		wchar_t env[8] = {};
+		if (GetEnvironmentVariableW(L"HEXENGINE_STREAMLINE", env, 8) > 0 && env[0] == L'0')
+		{
+			LOG_WARN("HexEngine.StreamlinePlugin: disabled by HEXENGINE_STREAMLINE=0 (no DLSS this run)");
+			return false;
+		}
+	}
+
+	// DLSS needs a working CUDA device (see the preflight above): repair a
+	// stale CUDA_VISIBLE_DEVICES for this process, then check. Without CUDA,
+	// Streamline stays unloaded and the game runs on TAA / FSR instead of
+	// crashing in the driver.
+	SanitizeCudaVisibleDevices();
+	{
+		std::string why;
+		if (!CudaUsable(why))
+		{
+			LOG_WARN("HexEngine.StreamlinePlugin: CUDA is unavailable (%s); DLSS needs it, so Streamline is not loaded this run.",
+				why.c_str());
+			return false;
+		}
 	}
 
 	_dlssOptions.mode = (sl::DLSSMode)-1;
@@ -284,9 +463,24 @@ uint32_t Streamline::GetSupportedFeaturesMask()
 
 void Streamline::SetDLSSOptions(float sharpness, bool hdr, bool autoExposure, HexEngine::DLSSMode mode, int32_t outputWidth, int32_t outputHeight)
 {
-	if (_dlssOptions.mode == (sl::DLSSMode)mode)
+	// Same mode AND same output size: nothing to do. The size has to count too:
+	// a resolution change keeps the mode, and returning early left the NGX
+	// feature built for the old output (3840x2160 -> 2560x1600 failed every
+	// evaluate with 0xbad00005 "RenderSubrect outside min/max": black scene).
+	const bool outputChanged = _dlssOptions.outputWidth != (uint32_t)outputWidth || _dlssOptions.outputHeight != (uint32_t)outputHeight;
+	if (_dlssOptions.mode == (sl::DLSSMode)mode && !outputChanged)
 		return;
-	
+
+	// A new output size needs a new DLSS feature: drop the old one so the next
+	// evaluate creates it for this size (SL's documented resolution-change path).
+	if (outputChanged && _dlssOptions.mode != sl::DLSSMode::eOff &&
+		_dlssOptions.outputWidth != 0 && _dlssOptions.outputWidth != sl::INVALID_UINT)
+	{
+		LOG_INFO("DLSS output %ux%u -> %dx%d: recreating the DLSS feature",
+			_dlssOptions.outputWidth, _dlssOptions.outputHeight, outputWidth, outputHeight);
+		slFreeResources(sl::kFeatureDLSS, _viewport);
+	}
+
 	_dlssOptions.mode = (sl::DLSSMode)mode;
 	_dlssOptions.sharpness = sharpness;
 	_dlssOptions.colorBuffersHDR = hdr ? sl::Boolean::eTrue : sl::Boolean::eFalse; // assuming HDR pipeline
@@ -419,6 +613,13 @@ void Streamline::EvaluateFeature(HexEngine::StreamlineFeature feature, void* cmd
 
 	if (SL_FAILED(result, slEvaluateFeature(sl::kFeatureDLSS, *_frameToken, inputs, _countof(inputs), cmdList)))
 	{
-		LOG_CRIT("Failed to evaluate Streamline feature: %d", result);
+		// Per-frame path: LOG_CRIT pops a modal message box, which would come
+		// up every frame. Warn once per failure code instead.
+		static int32_t s_lastLogged = 0;
+		if ((int32_t)result != s_lastLogged)
+		{
+			s_lastLogged = (int32_t)result;
+			LOG_WARN("DLSS evaluate failed (Streamline result %d); further failures with this code are not logged", (int32_t)result);
+		}
 	}
 }

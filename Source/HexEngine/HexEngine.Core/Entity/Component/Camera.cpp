@@ -320,7 +320,15 @@ namespace HexEngine
 		// it, every other camera stays native. Re-applied when either cvar changes.
 		{
 			Scene* scene = GetEntity() != nullptr ? GetEntity()->GetScene() : nullptr;
-			const bool isMain = scene != nullptr && scene->GetMainCamera() == this;
+			// Utility scenes (the IconService thumbnail scene) have a main camera
+			// of their own; it must never take the upscaler. DLSS / FSR state is
+			// global (one Streamline viewport, one SceneRenderer size): the
+			// 464x464 icon camera turning DLSS on overwrote the game view's DLSS
+			// extents and resized the renderer, and every later DLSS evaluate
+			// failed ("RenderSubrect 464x464 outside of Min/Max") - a black world
+			// under the UI after an NPC portrait was rendered.
+			const bool isMain = scene != nullptr && scene->GetMainCamera() == this &&
+				!HEX_HASFLAG(scene->GetFlags(), SceneFlags::Utility);
 			const int32_t want = isMain ? std::clamp(r_upscaler._val.i32, 0, 2) : 0;
 			const int32_t quality = std::clamp(r_upscalerQuality._val.i32, 0, 4);
 			const bool wantDlss = want == 2, wantFsr = want == 1;
