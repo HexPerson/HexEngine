@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <functional>
+#include <cmath>
 
 namespace HexEngine
 {
@@ -45,6 +47,22 @@ namespace HexEngine
 		void Close();
 		void Toggle();
 		bool IsDoorOpen() const { return _isOpen; }
+		// True while the leaf is still swinging (either way).
+		bool IsSwinging() const { return std::fabs(_t - (_isOpen ? 1.0f : 0.0f)) > 1e-4f; }
+
+		// Runtime lock, set by a game system (e.g. a home whose residents are in).
+		// While locked AND fully closed, interacting does not open the door: it
+		// shows `lockedPrompt` instead of the authored prompt and calls
+		// `onLockedInteract` (knock, ring the bell, ...). An open door is never
+		// locked. Play-only: never serialised, and cleared when play stops.
+		using LockedInteractFn = std::function<void(DoorComponent*)>;
+		void SetLock(const std::string& lockedPrompt, LockedInteractFn onLockedInteract);
+		void ClearLock();
+		bool IsLocked() const { return _locked; }
+		bool IsLockEngaged() const { return _locked && !_isOpen && _t <= 1e-4f; }
+
+		// Locked: the name + locked prompt instead of the authored prompt.
+		virtual void OnGUI() override;
 
 		// Sound slots ("" = silent; a comma list = random takes).
 		const std::string& GetOpenSoundPath() const { return _openSoundPath; }
@@ -118,5 +136,10 @@ namespace HexEngine
 		float       _fallbackVolume = 0.8f;
 		std::shared_ptr<SoundEffect> _fallbackOpenSound;
 		std::shared_ptr<SoundEffect> _fallbackCloseSound;
+
+		// Runtime lock (SetLock / ClearLock; never serialised).
+		bool             _locked = false;
+		std::string      _lockedPrompt;
+		LockedInteractFn _onLockedInteract;
 	};
 }

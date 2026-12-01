@@ -6,6 +6,7 @@
 
 class PlaceOfWorkComponent;
 class ResidenceComponent;
+namespace HexEngine { class DoorComponent; class SoundEffect; class Scene; }
 class TrafficVehicleComponent;
 class ParkingLotComponent;
 class CityEmergencyDispatcherSystemComponent;
@@ -189,7 +190,103 @@ private:
 		float walkSeconds = 0.0f;				// time spent on the current stroll (timeout)
 		bool walking = false;
 		int32_t pickFailures = 0;				// consecutive failed spot picks (retry backoff)
+		// Work stations (see WorkStation): the venue, whether the agent is staff
+		// there, and the station it is walking to / working at (-1 = none).
+		std::string venue;
+		bool staff = false;
+		int32_t station = -1;
+		bool atStation = false;
+		float turnTimer = 0.0f;					// easing round to face the station
+		math::Quaternion turnFrom;
 	};
+
+	// ---- Work stations ----
+	// Places in a venue where someone has a reason to stand: a till, a counter, a
+	// cooker, a desk, a conveyor (staff), or a shelf / fridge / display (visitors
+	// browse). Found automatically from the venue's furniture meshes (by name) the
+	// first time someone arrives, with the stand point and facing worked out from
+	// the mesh bounds and checked against the navmesh.
+	struct WorkStation
+	{
+		math::Vector3 stand = math::Vector3::Zero;		// where to stand (checked against the navmesh on first use)
+		math::Vector3 alt = math::Vector3::Zero;		// the opposite side, if the first is blocked
+		math::Vector3 target = math::Vector3::Zero;		// the furniture's centre (face it)
+		bool hasAlt = false;
+		bool staff = true;			// staff work here (till, cooker, desk, machine, shelf to stock)
+		bool visitor = false;		// visitors browse here (shelf, fridge, display, showroom car)
+		bool breakSpot = false;		// water cooler / vending machine: a short staff break
+		bool bad = false;			// no path found to it: skipped from then on
+		std::string claimedBy;		// agent standing at / walking to it
+	};
+	struct VenueStations
+	{
+		std::vector<WorkStation> stations;
+		int32_t scanAttempts = 0;
+		float retryTimer = 0.0f;
+		bool built = false;
+	};
+	std::unordered_map<std::string, VenueStations> _venueStations;	// runtime, by venue entity name
+	VenueStations* GetVenueStations(RoutineAgentComponent* agent, const std::string& venueName, float frameTime);
+	bool BuildVenueStations(RoutineAgentComponent* agent, HexEngine::Entity* venue, VenueStations& out, bool finalAttempt);
+	// Picks, claims and starts the walk to a station; false = none free / reachable.
+	bool BeginStationVisit(RoutineAgentComponent* agent, OnSiteState& state);
+	void ReleaseStation(const std::string& agentName, OnSiteState& state);
+	bool _workStations = true;			// staff work at stations, visitors browse
+	float _stationStaffMinSeconds = 25.0f, _stationStaffMaxSeconds = 120.0f;
+	float _stationVisitMinSeconds = 8.0f, _stationVisitMaxSeconds = 35.0f;
+	float _stationBreakChance = 0.12f;	// staff sometimes head to a water cooler / coffee machine
+	float _stationSearchRadius = 45.0f;	// metres around the venue entry
+	bool _stationDebugLog = false;
+	uint32_t _stationRng = 0x57A7u;
+
+	// ---- Occupied homes: locked front doors, knock / bell, a resident answers ----
+	struct HomeDoor
+	{
+		std::string residence;		// residence entity name (agents' home name)
+		std::string door;			// door entity name
+		math::Vector3 centre = math::Vector3::Zero;	// closed leaf centre (world)
+		math::Vector3 inward = math::Vector3(0.0f, 0.0f, 1.0f);	// horizontal, into the home
+		float floorY = 0.0f;		// floor height just inside
+		bool bell = false;			// rings a doorbell (else a knock)
+	};
+	struct DoorAnswer
+	{
+		enum class Phase { Waiting, Walking, Open, Returning };
+		Phase phase = Phase::Waiting;
+		size_t homeDoor = 0;		// index into _homeDoors
+		std::string agent;
+		math::Vector3 spot = math::Vector3::Zero;		// just inside the door
+		math::Vector3 returnSpot = math::Vector3::Zero;	// where the resident was
+		float delay = 0.0f;			// Waiting: before setting off
+		float timer = 0.0f;			// time in the phase
+		float playerAway = 0.0f;	// Open: how long the player has been away
+	};
+	void BuildHomeDoors(HexEngine::Scene* scene);
+	void UpdateHomeDoors(float frameTime, float simulationHour);
+	void OnHomeDoorKnock(const std::string& doorName, float simulationHour);
+	void ClearHomeDoorLocks();
+	void EndDoorAnswer(DoorAnswer& answer, bool walkBack);
+	void PlayDoorCue(const std::string& paths, const math::Vector3& at, float volume);
+	bool _lockOccupiedHomes = true;
+	std::string _doorKnockSounds = "GameData.Sounds/Doors/knock_00.wav,GameData.Sounds/Doors/knock_01.wav,GameData.Sounds/Doors/knock_02.wav,"
+		"GameData.Sounds/Doors/knock_03.wav,GameData.Sounds/Doors/knock_04.wav";
+	std::string _doorBellSounds = "GameData.Sounds/Doors/doorbell_00.wav,GameData.Sounds/Doors/doorbell_01.wav,"
+		"GameData.Sounds/Doors/doorbell_02.wav,GameData.Sounds/Doors/doorbell_03.wav";
+	float _doorBellShare = 0.6f;		// share of homes whose front door has a bell
+	float _doorCueVolume = 0.9f;
+	float _answerDelayMin = 2.0f, _answerDelayMax = 5.0f;	// seconds before the resident sets off
+	float _answerNightExtra = 6.0f;		// slower to the door at night (23:00 - 07:00)
+	float _answerHoldSeconds = 45.0f;	// the door stays open this long at most
+	std::vector<HomeDoor> _homeDoors;	// runtime
+	bool _homeDoorsBuilt = false;
+	int32_t _homeDoorBuildAttempts = 0;
+	float _homeDoorTimer = 0.0f;
+	std::unordered_map<std::string, std::vector<std::string>> _homeOccupants;	// residence -> agents in
+	std::unordered_set<std::string> _lockedDoors;		// door entities we locked
+	std::unordered_map<std::string, DoorAnswer> _doorAnswers;	// by door entity name
+	std::vector<std::shared_ptr<HexEngine::SoundEffect>> _doorCueVoices;
+	uint32_t _doorRng = 0xD00Bu;
+	float _lastHour = 12.0f;
 
 private:
 	bool _enabled = true;

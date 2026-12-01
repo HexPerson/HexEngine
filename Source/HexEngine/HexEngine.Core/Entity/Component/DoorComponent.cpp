@@ -18,6 +18,10 @@
 #include "../../GUI/Elements/Checkbox.hpp"
 #include "../../GUI/Elements/DropDown.hpp"
 #include "../../GUI/Elements/AssetSearch.hpp"
+#include "../../GUI/UIManager.hpp"
+#include "../../GUI/GuiRenderer.hpp"
+#include "../../Graphics/IGraphicsDevice.hpp"
+#include "../../Graphics/IFontResource.hpp"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -62,6 +66,9 @@ namespace HexEngine
 			_t = 0.0f;
 			_closedCaptured = false;
 			_colliderFitted = false;
+			// The lock belongs to the play session (its owner's callback may not
+			// outlive it).
+			ClearLock();
 			return;
 		}
 
@@ -226,9 +233,67 @@ namespace HexEngine
 
 	void DoorComponent::Callback()
 	{
+		// Locked and shut: hand the interaction to the lock's owner (knock, bell)
+		// instead of opening. Copy the handler first - it may clear the lock.
+		if (IsLockEngaged())
+		{
+			if (_onLockedInteract)
+			{
+				LockedInteractFn handler = _onLockedInteract;
+				handler(this);
+			}
+			return;
+		}
+
 		// Fire any extra callback a designer wired via SetCallback, then toggle.
 		InteractionComponent::Callback();
 		Toggle();
+	}
+
+	void DoorComponent::SetLock(const std::string& lockedPrompt, LockedInteractFn onLockedInteract)
+	{
+		_locked = true;
+		_lockedPrompt = lockedPrompt;
+		_onLockedInteract = std::move(onLockedInteract);
+	}
+
+	void DoorComponent::ClearLock()
+	{
+		_locked = false;
+		_lockedPrompt.clear();
+		_onLockedInteract = nullptr;
+	}
+
+	void DoorComponent::OnGUI()
+	{
+		if (!IsLockEngaged())
+		{
+			InteractionComponent::OnGUI();
+			return;
+		}
+		if (GetFocused() != this)
+			return;
+
+		// Same layout as InteractionComponent::OnGUI, with the locked prompt.
+		auto* renderer = g_pEnv != nullptr ? g_pEnv->GetUIManager().GetRenderer() : nullptr;
+		if (renderer == nullptr || g_pEnv->_graphicsDevice == nullptr)
+			return;
+		auto* font = renderer->_style.font.get();
+		if (font == nullptr)
+			return;
+
+		const auto bbvp = g_pEnv->_graphicsDevice->GetBackBufferViewport();
+		const int32_t cx = (int32_t)(bbvp.width * 0.5f);
+		const int32_t cy = (int32_t)(bbvp.height * 0.60f);
+
+		const std::string& name = GetInteractableName();
+		if (!name.empty())
+			renderer->PrintText(font, (uint8_t)Style::FontSize::Large, cx, cy, GetHighlightColour(),
+				FontAlign::CentreLR | FontAlign::CentreUD, std::wstring(name.begin(), name.end()));
+		if (!_lockedPrompt.empty())
+			renderer->PrintText(font, (uint8_t)Style::FontSize::Regular, cx, cy + 24,
+				math::Color(0.85f, 0.85f, 0.85f, 1.0f),
+				FontAlign::CentreLR | FontAlign::CentreUD, std::wstring(_lockedPrompt.begin(), _lockedPrompt.end()));
 	}
 
 	void DoorComponent::Open()

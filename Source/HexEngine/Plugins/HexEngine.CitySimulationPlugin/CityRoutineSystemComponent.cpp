@@ -209,6 +209,9 @@ CityRoutineSystemComponent::~CityRoutineSystemComponent()
 
 void CityRoutineSystemComponent::Destroy()
 {
+	// The locks' knock handlers point back at this component.
+	ClearHomeDoorLocks();
+	_doorAnswers.clear();
 	UnregisterEntityListener();
 }
 
@@ -255,6 +258,23 @@ void CityRoutineSystemComponent::Serialize(json& data, HexEngine::JsonFile* file
 	file->Serialize(data, "_sitDownClipName", _sitDownClipName);
 	file->Serialize(data, "_sitIdleClipName", _sitIdleClipName);
 	file->Serialize(data, "_standUpClipName", _standUpClipName);
+	file->Serialize(data, "_workStations", _workStations);
+	file->Serialize(data, "_stationStaffMinSeconds", _stationStaffMinSeconds);
+	file->Serialize(data, "_stationStaffMaxSeconds", _stationStaffMaxSeconds);
+	file->Serialize(data, "_stationVisitMinSeconds", _stationVisitMinSeconds);
+	file->Serialize(data, "_stationVisitMaxSeconds", _stationVisitMaxSeconds);
+	file->Serialize(data, "_stationBreakChance", _stationBreakChance);
+	file->Serialize(data, "_stationSearchRadius", _stationSearchRadius);
+	file->Serialize(data, "_stationDebugLog", _stationDebugLog);
+	file->Serialize(data, "_lockOccupiedHomes", _lockOccupiedHomes);
+	file->Serialize(data, "_doorKnockSounds", _doorKnockSounds);
+	file->Serialize(data, "_doorBellSounds", _doorBellSounds);
+	file->Serialize(data, "_doorBellShare", _doorBellShare);
+	file->Serialize(data, "_doorCueVolume", _doorCueVolume);
+	file->Serialize(data, "_answerDelayMin", _answerDelayMin);
+	file->Serialize(data, "_answerDelayMax", _answerDelayMax);
+	file->Serialize(data, "_answerNightExtra", _answerNightExtra);
+	file->Serialize(data, "_answerHoldSeconds", _answerHoldSeconds);
 }
 
 void CityRoutineSystemComponent::Deserialize(json& data, HexEngine::JsonFile* file, uint32_t mask)
@@ -302,6 +322,29 @@ void CityRoutineSystemComponent::Deserialize(json& data, HexEngine::JsonFile* fi
 	file->Deserialize(data, "_sitDownClipName", _sitDownClipName);
 	file->Deserialize(data, "_sitIdleClipName", _sitIdleClipName);
 	file->Deserialize(data, "_standUpClipName", _standUpClipName);
+	file->Deserialize(data, "_workStations", _workStations);
+	file->Deserialize(data, "_stationStaffMinSeconds", _stationStaffMinSeconds);
+	file->Deserialize(data, "_stationStaffMaxSeconds", _stationStaffMaxSeconds);
+	file->Deserialize(data, "_stationVisitMinSeconds", _stationVisitMinSeconds);
+	file->Deserialize(data, "_stationVisitMaxSeconds", _stationVisitMaxSeconds);
+	file->Deserialize(data, "_stationBreakChance", _stationBreakChance);
+	file->Deserialize(data, "_stationSearchRadius", _stationSearchRadius);
+	file->Deserialize(data, "_stationDebugLog", _stationDebugLog);
+	file->Deserialize(data, "_lockOccupiedHomes", _lockOccupiedHomes);
+	file->Deserialize(data, "_doorKnockSounds", _doorKnockSounds);
+	file->Deserialize(data, "_doorBellSounds", _doorBellSounds);
+	file->Deserialize(data, "_doorBellShare", _doorBellShare);
+	file->Deserialize(data, "_doorCueVolume", _doorCueVolume);
+	file->Deserialize(data, "_answerDelayMin", _answerDelayMin);
+	file->Deserialize(data, "_answerDelayMax", _answerDelayMax);
+	file->Deserialize(data, "_answerNightExtra", _answerNightExtra);
+	file->Deserialize(data, "_answerHoldSeconds", _answerHoldSeconds);
+	// Runtime: a game-state load restores this component mid-play. Door locks
+	// are re-established from the restored residents within a few frames.
+	ClearHomeDoorLocks();
+	_doorAnswers.clear();
+	_homeOccupants.clear();
+	_venueStations.clear();
 	_agentMotionStates.clear();
 	_onSiteStates.clear();
 	_sitStates.clear();
@@ -385,6 +428,12 @@ bool CityRoutineSystemComponent::CreateWidget(HexEngine::ComponentWidget* widget
 		new HexEngine::DragFloat(widget, widget->GetNextPos(), row, L"Stop Seat Radius", &_transitSeatRadius, 0.0f, 30.0f, 0.5f, 1);
 		new HexEngine::DragFloat(widget, widget->GetNextPos(), row, L"Sit Height Offset (m)", &_sitHeightOffset, -0.5f, 0.5f, 0.005f, 3);
 		new HexEngine::Checkbox(widget, widget->GetNextPos(), row, L"Log Sitting", &_sitDebugLog);
+		new HexEngine::Checkbox(widget, widget->GetNextPos(), row, L"Work Stations (staff work, visitors browse)", &_workStations);
+		new HexEngine::DragFloat(widget, widget->GetNextPos(), row, L"Station Break Chance", &_stationBreakChance, 0.0f, 1.0f, 0.01f, 2);
+		new HexEngine::Checkbox(widget, widget->GetNextPos(), row, L"Log Work Stations", &_stationDebugLog);
+		new HexEngine::Checkbox(widget, widget->GetNextPos(), row, L"Lock Occupied Homes (knock / bell)", &_lockOccupiedHomes);
+		new HexEngine::DragFloat(widget, widget->GetNextPos(), row, L"Doorbell Share", &_doorBellShare, 0.0f, 1.0f, 0.01f, 2);
+		new HexEngine::DragFloat(widget, widget->GetNextPos(), row, L"Door Hold Seconds", &_answerHoldSeconds, 5.0f, 300.0f, 1.0f, 0);
 		new HexEngine::Checkbox(widget, widget->GetNextPos(), row, L"Park in Car Parks / Driveways", &_parkingEnabled);
 		new HexEngine::Checkbox(widget, widget->GetNextPos(), row, L"Log Parking", &_parkingDebugLog);
 		auto clipEdit = [&](const wchar_t* label, std::string& field)
@@ -551,6 +600,18 @@ void CityRoutineSystemComponent::Update(float frameTime)
 			// which the restore doesn't touch): switch it back on, drop the seats.
 			ReleaseAllSits(true);
 			ResetParking();
+			// Door locks are cleared by the doors themselves on stop; drop the
+			// bookkeeping (doors / stations are found again next play).
+			_lockedDoors.clear();
+			_doorAnswers.clear();
+			_homeOccupants.clear();
+			_homeDoors.clear();
+			_homeDoorsBuilt = false;
+			_homeDoorBuildAttempts = 0;
+			_homeDoorTimer = 0.0f;
+			_doorCueVoices.clear();
+			_venueStations.clear();
+			_onSiteStates.clear();
 			_agentMotionStates.clear();
 			_agentAnimStates.clear();
 			_commuteTrips.clear();
@@ -598,6 +659,7 @@ void CityRoutineSystemComponent::Update(float frameTime)
 
 	SweepDriverlessVehicles(frameTime);
 	UpdateAgents(frameTime, simulationHour);
+	UpdateHomeDoors(frameTime, simulationHour);
 }
 
 void CityRoutineSystemComponent::RegisterEntityListener()
@@ -3325,6 +3387,9 @@ void CityRoutineSystemComponent::BeginOnSite(RoutineAgentComponent* agent, const
 	OnSiteState state;
 	if (!ResolveAnchorPosition(completedTask.targetEntryWaypointName, state.anchor))
 		state.anchor = agent->GetEntity()->GetWorldTM().Translation();
+	state.venue = completedTask.targetEntityName;
+	state.staff = completedTask.type == RoutineTaskType::GoToWork ||
+		agent->GetAssignedWorkplaceEntityName() == completedTask.targetEntityName;
 	// Stagger the first stroll so a shift's workers don't all set off together.
 	state.pauseSeconds = 2.0f + OnSiteRand01(_onSiteRng) * 8.0f;
 	_onSiteStates[agent->GetEntity()->GetName()] = state;
@@ -3383,8 +3448,10 @@ void CityRoutineSystemComponent::UpdateOnSite(RoutineAgentComponent* agent, floa
 		UpdateSit(agent, frameTime);
 		return;
 	}
+	const std::string& agentName = agent->GetEntity()->GetName();
 	if (!_onSiteWander || agent->GetEntity()->HasFlag(HexEngine::EntityFlags::DoNotRender))
 	{
+		ReleaseStation(agentName, it->second);
 		_onSiteStates.erase(it);
 		if (IsSitting(agent))
 			AbortSit(agent, false, "hidden / on-site ended");
@@ -3403,10 +3470,69 @@ void CityRoutineSystemComponent::UpdateOnSite(RoutineAgentComponent* agent, floa
 		return;
 	}
 
+	// The venue's work stations (found once, on a first arrival; retried while
+	// its furniture is still loading).
+	VenueStations* stations = (_workStations && !state.venue.empty()) ? GetVenueStations(agent, state.venue, frameTime) : nullptr;
+	const WorkStation* station = (stations != nullptr && state.station >= 0 && state.station < (int32_t)stations->stations.size())
+		? &stations->stations[state.station] : nullptr;
+
+	// At a station: ease round to face what they're working at.
+	if (state.atStation && station != nullptr && state.turnTimer > 0.0f)
+	{
+		constexpr float kTurnSeconds = 0.45f;
+		state.turnTimer = std::max(0.0f, state.turnTimer - frameTime);
+		math::Vector3 face = station->target - station->stand;
+		face.y = 0.0f;
+		if (face.LengthSquared() > 1e-4f)
+		{
+			const math::Quaternion to = math::Quaternion::CreateFromYawPitchRoll(std::atan2(face.x, face.z), 0.0f, 0.0f);
+			float t = 1.0f - state.turnTimer / kTurnSeconds;
+			t = t * t * (3.0f - 2.0f * t);
+			math::Quaternion q = math::Quaternion::Slerp(state.turnFrom, to, t);
+			q.Normalize();
+			agent->GetEntity()->ForceRotation(q);
+		}
+	}
+
 	if (state.walking)
 	{
 		state.walkSeconds += frameTime;
 		const bool arrived = agent->ConsumeNavigationReached();
+		if (station != nullptr)
+		{
+			// Walking to a station.
+			const math::Vector3 pos = agent->GetEntity()->GetWorldTM().Translation();
+			const float dx = pos.x - station->stand.x, dz = pos.z - station->stand.z;
+			if (arrived || !nav->HasPath() || dx * dx + dz * dz < 0.5f * 0.5f)
+			{
+				nav->ClearPath();
+				state.walking = false;
+				state.atStation = true;
+				if (auto* tf = agent->GetEntity()->GetComponent<HexEngine::Transform>())
+					state.turnFrom = tf->GetRotation();
+				state.turnTimer = 0.45f;
+				float lo = _stationVisitMinSeconds, hi = _stationVisitMaxSeconds;
+				if (station->breakSpot)
+				{
+					lo = 15.0f;
+					hi = 40.0f;
+				}
+				else if (state.staff)
+				{
+					lo = _stationStaffMinSeconds;
+					hi = _stationStaffMaxSeconds;
+				}
+				state.pauseSeconds = lo + OnSiteRand01(_onSiteRng) * std::max(0.0f, hi - lo);
+			}
+			else if (state.walkSeconds > 40.0f)
+			{
+				nav->ClearPath();
+				state.walking = false;
+				ReleaseStation(agentName, state);
+				state.pauseSeconds = 3.0f + OnSiteRand01(_onSiteRng) * 5.0f;
+			}
+			return;
+		}
 		if (arrived || !nav->HasPath() || state.walkSeconds > 25.0f)
 		{
 			nav->ClearPath();
@@ -3419,15 +3545,24 @@ void CityRoutineSystemComponent::UpdateOnSite(RoutineAgentComponent* agent, floa
 	state.pauseSeconds -= frameTime;
 	if (state.pauseSeconds > 0.0f)
 		return;
+	// Done at this station: on to the next thing.
+	if (state.atStation || state.station >= 0)
+		ReleaseStation(agentName, state);
 
-	// Sometimes take a seat nearby instead of strolling.
-	if (_sitEnabled && OnSiteRand01(_onSiteRng) < _sitChanceOnSite &&
+	// Sometimes take a seat nearby (staff less often - they have work to do).
+	const float sitChance = state.staff && stations != nullptr && !stations->stations.empty()
+		? _sitChanceOnSite * 0.35f : _sitChanceOnSite;
+	if (_sitEnabled && OnSiteRand01(_onSiteRng) < sitChance &&
 		TryBeginSit(agent, state.anchor, _sitSearchRadius, _sitMinSeconds, _sitMaxSeconds, false))
 	{
 		state.walking = false;
 		state.pickFailures = 0;
 		return;
 	}
+
+	// Work at a station (staff), or browse one (most visitors).
+	if (stations != nullptr && (state.staff || OnSiteRand01(_onSiteRng) < 0.75f) && BeginStationVisit(agent, state))
+		return;
 
 	math::Vector3 spot;
 	if (PickOnSiteSpot(agent, state.anchor, spot))

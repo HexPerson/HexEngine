@@ -199,6 +199,8 @@
     <ClCompile Include="CityEmergencyDispatcherSystemComponent.cpp" />
     <ClCompile Include="CitySimulationEditorToolPlugin.cpp" />
     <ClCompile Include="CityRoutineSystemComponent.cpp" />
+    <ClCompile Include="CityRoutineDoors.cpp" />
+    <ClCompile Include="CityRoutineWork.cpp" />
     <ClCompile Include="CitySimulationInterface.cpp" />
     <ClCompile Include="PlaceOfWorkComponent.cpp" />
     <ClCompile Include="TrafficSignalComponent.cpp" />

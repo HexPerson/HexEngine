@@ -121,6 +121,12 @@
     <ClCompile Include="CityRoutineSystemComponent.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CityRoutineDoors.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="CityRoutineWork.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CitySimulationInterface.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
