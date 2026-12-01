@@ -381,6 +381,9 @@ copy "$(ProjectDir)Compiled\*.hcs" "$(SolutionDir)..\..\Bin\$(PlatformTarget)\$(
     </HexEngineShader>
     <None Include="Utils.shader" />
     <HexEngineShader Include="UIInstanced.shader" />
+    <HexEngineShader Include="UIText.shader" />
+    <HexEngineShader Include="UITextHDR.shader" />
+    <None Include="UITextCommon.shader" />
     <HexEngineShader Include="Vignette.shader">
       <FileType>Document</FileType>
     </HexEngineShader>

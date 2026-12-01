@@ -5,65 +5,33 @@
 
 namespace
 {
-	struct TextRenderPass
+	// Mirrors UITextEffectConstants in UITextCommon.shader (pixel shader register b6).
+	struct TextEffectConstants
 	{
-		int32_t offsetX = 0;
-		int32_t offsetY = 0;
-		math::Color colour = math::Color(1.0f, 1.0f, 1.0f, 1.0f);
+		math::Vector4 layerColour;	// colour of the effect layer drawn by this pass
+		math::Vector4 params0;		// x layer, y distance spread px, z outline width px, w glow radius px
+		math::Vector4 params1;		// xy shadow offset in atlas UV, z shadow softness px, w 1 = hard shadow from coverage
 	};
 
-	bool HasTextEffect(HexEngine::TextEffectFlags value, HexEngine::TextEffectFlags flag)
+	static_assert(sizeof(TextEffectConstants) % 16 == 0, "constant buffer size must be a multiple of 16 bytes");
+
+	constexpr uint32_t TextEffectConstantSlot = 6;
+
+	enum TextLayer : int32_t
 	{
-		return (static_cast<uint8_t>(value) & static_cast<uint8_t>(flag)) != 0;
-	}
+		TextLayerFill = 0,
+		TextLayerOutline = 1,
+		TextLayerGlow = 2,
+		TextLayerShadow = 3
+	};
 
-	math::Color ScaleTextEffectAlpha(const math::Color& colour, float alphaScale)
+	math::Color LerpColour(const math::Color& a, const math::Color& b, float t)
 	{
-		return math::Color(colour.x, colour.y, colour.z, colour.w * alphaScale);
-	}
-
-	std::vector<TextRenderPass> BuildTextPasses(const HexEngine::TextEffectSettings& effects)
-	{
-		std::vector<TextRenderPass> passes;
-
-		if (HasTextEffect(effects.flags, HexEngine::TextEffectFlags::Shadow))
-		{
-			passes.push_back({ effects.shadowOffsetX, effects.shadowOffsetY, effects.shadowColour });
-		}
-
-		if (HasTextEffect(effects.flags, HexEngine::TextEffectFlags::Glow) && effects.glowRadius > 0)
-		{
-			for (int32_t step = effects.glowRadius; step >= 1; --step)
-			{
-				float alphaScale = static_cast<float>(step) / static_cast<float>(effects.glowRadius + 1);
-				auto glowColour = ScaleTextEffectAlpha(effects.glowColour, alphaScale);
-				passes.push_back({ -step, 0, glowColour });
-				passes.push_back({ step, 0, glowColour });
-				passes.push_back({ 0, -step, glowColour });
-				passes.push_back({ 0, step, glowColour });
-				passes.push_back({ -step, -step, glowColour });
-				passes.push_back({ step, -step, glowColour });
-				passes.push_back({ -step, step, glowColour });
-				passes.push_back({ step, step, glowColour });
-			}
-		}
-
-		if (HasTextEffect(effects.flags, HexEngine::TextEffectFlags::Outline) && effects.outlineThickness > 0)
-		{
-			for (int32_t step = 1; step <= effects.outlineThickness; ++step)
-			{
-				passes.push_back({ -step, 0, effects.outlineColour });
-				passes.push_back({ step, 0, effects.outlineColour });
-				passes.push_back({ 0, -step, effects.outlineColour });
-				passes.push_back({ 0, step, effects.outlineColour });
-				passes.push_back({ -step, -step, effects.outlineColour });
-				passes.push_back({ step, -step, effects.outlineColour });
-				passes.push_back({ -step, step, effects.outlineColour });
-				passes.push_back({ step, step, effects.outlineColour });
-			}
-		}
-
-		return passes;
+		return math::Color(
+			a.x + (b.x - a.x) * t,
+			a.y + (b.y - a.y) * t,
+			a.z + (b.z - a.z) * t,
+			a.w + (b.w - a.w) * t);
 	}
 }
 
@@ -76,10 +44,20 @@ namespace HexEngine
 		_instancedShader = IShader::Create("EngineData.Shaders/UIInstanced.hcs");
 		_instancedHdrShader = IShader::Create("EngineData.Shaders/UIInstancedHDR.hcs");
 
+		_textShader = IShader::Create("EngineData.Shaders/UIText.hcs");
+		_textHdrShader = IShader::Create("EngineData.Shaders/UITextHDR.hcs");
+
+		if (!_textShader)
+			LOG_CRIT("GuiRenderer: EngineData.Shaders/UIText.hcs failed to load - no text will be drawn (rebuild HexEngine.Shaders)");
+
 		_activeBasicShader = _basicShader.get();
 		_activeInstancedShader = _instancedShader.get();
+		_activeTextShader = _textShader.get();
 
 		CreateInstancedBuffers();
+
+		_textInstance = std::make_unique<UIInstance>();
+		_textEffectBuffer = g_pEnv->_graphicsDevice->CreateConstantBuffer(sizeof(TextEffectConstants));
 
 		_vertexBuffer = g_pEnv->_graphicsDevice->CreateVertexBuffer(
 			4 * sizeof(GuiVertex),
@@ -105,8 +83,7 @@ namespace HexEngine
 	{
 		SAFE_DELETE(_vertexBuffer);
 		SAFE_DELETE(_indexBuffer);
-		SAFE_DELETE(_fontVertexBuffer);
-		SAFE_DELETE(_fontIndexBuffer);
+		SAFE_DELETE(_textEffectBuffer);
 		SAFE_DELETE(_instancedVertexBuffer);
 		SAFE_DELETE(_instancedIndexBuffer);
 
@@ -166,6 +143,7 @@ namespace HexEngine
 		const bool hdrBackBuffer = gfxDevice->GetBackBuffer() != nullptr && gfxDevice->GetBackBuffer()->GetFormat() == DXGI_FORMAT_R16G16B16A16_FLOAT;
 		_activeBasicShader = hdrBackBuffer && _basicHdrShader ? _basicHdrShader.get() : _basicShader.get();
 		_activeInstancedShader = hdrBackBuffer && _instancedHdrShader ? _instancedHdrShader.get() : _instancedShader.get();
+		_activeTextShader = hdrBackBuffer && _textHdrShader ? _textHdrShader.get() : _textShader.get();
 
 		gfxDevice->SetVertexShader(_activeBasicShader->GetShaderStage(ShaderStage::VertexShader));
 		gfxDevice->SetPixelShader(_activeBasicShader->GetShaderStage(ShaderStage::PixelShader));
@@ -239,38 +217,36 @@ namespace HexEngine
 
 		auto gfxDevice = g_pEnv->_graphicsDevice;
 
-		gfxDevice->SetVertexShader(_activeInstancedShader->GetShaderStage(ShaderStage::VertexShader));
-		gfxDevice->SetPixelShader(_activeInstancedShader->GetShaderStage(ShaderStage::PixelShader));
-
 		list->_atlas.Pack();
 		/*if (auto tex = _atlas.GetAtlasTexture(); tex != nullptr)
 		{
 			tex->SaveToFile("GuiAtlas.png");
 		}*/
 
-		/*if (list->_scissorRects.size() > 0)
+		// Entries draw in submission order: quad batches with the instanced UI shader
+		// and the list's packed atlas, text runs with the text shader.
+		for (auto& entry : list->_instances)
 		{
-			g_pEnv->_graphicsDevice->SetScissorRects(list->_scissorRects);
-		}*/
+			if (entry.instance == nullptr)
+			{
+				if (entry.textRun >= 0 && entry.textRun < static_cast<int32_t>(list->_textRuns.size()))
+				{
+					const auto& run = list->_textRuns[entry.textRun];
+					DrawTextRun(run.font, run.fontSize, run.x, run.y, run.colour, run.text, run.effects);
+				}
+				continue;
+			}
 
-		ITexture2D* lastTexture = nullptr;
-		UIInstance* lastInstance = nullptr;
-		int32_t offset = -1;
-
-		for (auto i = 0ul; i < list->_instances.size(); ++i)
-		{
-			auto instance = list->_instances[i];
-
-			GuiInstanceData& data = instance;
-
-			data.instance->ResolveUvFromAtlas(&list->_atlas);
-
-			//auto font = fontInstance.second;
-			//auto size = fontInstance.first;
-
-			auto instanceBuffer = data.instance;
+			auto instanceBuffer = entry.instance;
 			uint32_t numInstances = instanceBuffer->GetSize();
 
+			if (numInstances == 0)
+				continue;
+
+			instanceBuffer->ResolveUvFromAtlas(&list->_atlas);
+
+			gfxDevice->SetVertexShader(_activeInstancedShader->GetShaderStage(ShaderStage::VertexShader));
+			gfxDevice->SetPixelShader(_activeInstancedShader->GetShaderStage(ShaderStage::PixelShader));
 			gfxDevice->SetTexture2D(list->_atlas.GetAtlasTexture());
 			gfxDevice->SetInputLayout(_instancedInputLayout);
 			gfxDevice->SetTopology(HexEngine::PrimitiveTopology::TriangleList);
@@ -283,12 +259,10 @@ namespace HexEngine
 				6,
 				numInstances);
 		}
-		//list->_instances.clear();
+
 		list->Clear();
 
 		g_pEnv->_graphicsDevice->ClearScissorRect();
-
-		//_drawListOverride = nullptr;
 	}
 
 	/*void GuiRenderer::SetDrawList(DrawList* drawList)
@@ -398,26 +372,7 @@ namespace HexEngine
 
 		list->_atlas.AddTexture(_basicWhiteTex.get());
 
-		auto instanceBuffer = list->_quadInstance;
-
-		if (instanceBuffer)
-		{
-			if (instanceBuffer->HasStarted() == false)
-			{
-				instanceBuffer->Start();
-
-				GuiInstanceData instance;
-				instance.instance = instanceBuffer;
-				//instance.texture = _basicWhiteTex;
-
-				list->_instances.push_back(instance);
-			}
-		}
-		else
-		{
-			LOG_CRIT("Trying to render instanced quad without an instance");
-			return;
-		}
+		auto instanceBuffer = list->GetQuadBatch();
 
 		float scaleX = (float)width / (float)_screenWidth;
 		float scaleY = (float)height / (float)_screenHeight;
@@ -552,26 +507,7 @@ namespace HexEngine
 
 		list->_atlas.AddTexture(_basicWhiteTex.get());
 
-		auto instanceBuffer = list->_quadInstance;
-
-		if (instanceBuffer)
-		{
-			if (instanceBuffer->HasStarted() == false)
-			{
-				instanceBuffer->Start();
-
-				GuiInstanceData instance;
-				instance.instance = instanceBuffer;
-				//instance.texture = _basicWhiteTex;
-
-				list->_instances.push_back(instance);
-			}
-		}
-		else
-		{
-			LOG_CRIT("Trying to render instanced quad without an instance");
-			return;
-		}
+		auto instanceBuffer = list->GetQuadBatch();
 
 		float scaleX = (float)width / (float)_screenWidth;
 		float scaleY = (float)height / (float)_screenHeight;
@@ -980,26 +916,7 @@ namespace HexEngine
 		float x1 = x0 + (float)width;
 		float y1 = y0 + (float)height;
 
-		auto instanceBuffer = list->_quadInstance;
-
-		if (instanceBuffer)
-		{
-			if (instanceBuffer->HasStarted() == false)
-			{
-				instanceBuffer->Start();
-
-				GuiInstanceData instance;
-				instance.instance = instanceBuffer;
-				//instance.texture = texture;
-
-				list->_instances.push_back(instance);
-			}
-		}
-		else
-		{
-			LOG_CRIT("Trying to render instanced quad without an instance");
-			return;
-		}
+		auto instanceBuffer = list->GetQuadBatch();
 
 		float scaleX = (float)width / (float)_screenWidth;
 		float scaleY = (float)height / (float)_screenHeight;
@@ -1349,150 +1266,8 @@ namespace HexEngine
 		if (font->HasFontSize(fontSize) == false)
 			return;
 
-		if (align != 0)
-		{
-			int32_t textw, texth;
-			font->MeasureText(fontSize, text, textw, texth);
-
-			if ((align & FontAlign::CentreLR) != 0)
-				x -= textw / 2;
-
-			if ((align & FontAlign::CentreUD) != 0)
-				y -= texth / 2;
-
-			if ((align & FontAlign::Right) != 0)
-				x -= textw;
-		}
-
-		auto effectPasses = BuildTextPasses(effects);
-		uint32_t glyphCount = 0;
-		for (auto ch : text)
-		{
-			if (ch != '\n')
-				++glyphCount;
-		}
-
-		if (glyphCount == 0)
-			return;
-
-		const uint32_t quadsPerGlyph = 1 + static_cast<uint32_t>(effectPasses.size());
-		const uint32_t numCharsToAlloc = glyphCount * quadsPerGlyph + 1;
-		auto numQuads = numCharsToAlloc;
-		auto numTriangles = numQuads * 2;
-		auto numIndexes = numTriangles * 3;
-
-		if (_fontVertexBuffer == nullptr || _fontIndexBuffer == nullptr || _cachedFontBufferSize == 0 || numCharsToAlloc > _cachedFontBufferSize)
-		{
-			SAFE_DELETE(_fontVertexBuffer);
-			SAFE_DELETE(_fontIndexBuffer);
-
-			_fontVertexBuffer = g_pEnv->_graphicsDevice->CreateVertexBuffer(
-				(4 * sizeof(GuiVertex)) * (numCharsToAlloc + 1000),
-				sizeof(GuiVertex),
-				D3D11_USAGE_DYNAMIC,
-				D3D11_CPU_ACCESS_WRITE);
-
-			std::vector<MeshIndexFormat> indices(numIndexes + 6000);
-			for (UINT index = 0; index < (numIndexes + 6000) / 6; ++index)
-			{
-				indices[index * 6] = index * 4;
-				indices[index * 6 + 1] = index * 4 + 1;
-				indices[index * 6 + 2] = index * 4 + 2;
-				indices[index * 6 + 3] = index * 4;
-				indices[index * 6 + 4] = index * 4 + 2;
-				indices[index * 6 + 5] = index * 4 + 3;
-			}
-
-			_fontIndexBuffer = g_pEnv->_graphicsDevice->CreateIndexBuffer(
-				((numIndexes + 6000) * sizeof(MeshIndexFormat)),
-				sizeof(MeshIndexFormat),
-				D3D11_USAGE_DEFAULT,
-				0,
-				indices.data());
-
-			_cachedFontBufferSize = numCharsToAlloc + 1000;
-		}
-
-		auto atlas = font->GetAtlas(fontSize);
-		std::vector<GuiVertex> vertices(static_cast<size_t>(glyphCount) * quadsPerGlyph * 4);
-
-		int32_t sx = x;
-		int32_t sy = y;
-		if (_scalingEnabled)
-		{
-			sx = RX(sx, _screenWidth);
-			sy = RY(sy, _screenHeight);
-		}
-
-		const int32_t lineStartX = sx;
-		int32_t lineHeight = fontSize;
-		wchar_t lastCh = 0;
-		uint32_t vertexIndex = 0;
-
-		auto emitQuad = [&](int32_t drawX, int32_t drawY, int32_t width, int32_t height, GlyphDesc* glyphDesc, const math::Color& passColour)
-		{
-			vertices[vertexIndex + 0].position = PointToNdc(drawX, drawY + height);
-			vertices[vertexIndex + 1].position = PointToNdc(drawX, drawY);
-			vertices[vertexIndex + 2].position = PointToNdc(drawX + width, drawY);
-			vertices[vertexIndex + 3].position = PointToNdc(drawX + width, drawY + height);
-
-			vertices[vertexIndex + 0].texcoord = math::Vector2(glyphDesc->uv0[0], glyphDesc->uv1[1]);
-			vertices[vertexIndex + 1].texcoord = math::Vector2(glyphDesc->uv0[0], glyphDesc->uv0[1]);
-			vertices[vertexIndex + 2].texcoord = math::Vector2(glyphDesc->uv1[0], glyphDesc->uv0[1]);
-			vertices[vertexIndex + 3].texcoord = math::Vector2(glyphDesc->uv1[0], glyphDesc->uv1[1]);
-
-			vertices[vertexIndex + 0].colour = passColour;
-			vertices[vertexIndex + 1].colour = passColour;
-			vertices[vertexIndex + 2].colour = passColour;
-			vertices[vertexIndex + 3].colour = passColour;
-			vertexIndex += 4;
-		};
-
-		for (auto ch : text)
-		{
-			if (ch == '\n')
-			{
-				sx = lineStartX;
-				sy += lineHeight;
-				lastCh = 0;
-				continue;
-			}
-
-			auto glyphDesc = font->GetGlyphFromChar(fontSize, ch);
-			if (!glyphDesc)
-				continue;
-
-			lineHeight = glyphDesc->totalHeight > 0 ? glyphDesc->totalHeight : lineHeight;
-
-			int32_t penX = sx;
-			int32_t drawX = penX + glyphDesc->offsetX;
-			int32_t drawY = sy;
-
-			for (const auto& pass : effectPasses)
-				emitQuad(drawX + pass.offsetX, drawY + pass.offsetY, glyphDesc->width, glyphDesc->totalHeight, glyphDesc, pass.colour);
-
-			emitQuad(drawX, drawY, glyphDesc->width, glyphDesc->totalHeight, glyphDesc, colour);
-
-			sx = penX + (glyphDesc->advanceX >> 6);
-			lastCh = ch;
-		}
-
-		const uint32_t usedVertexCount = vertexIndex;
-		const uint32_t usedIndexCount = (usedVertexCount / 4) * 6;
-		if (usedVertexCount == 0)
-			return;
-
-		_fontVertexBuffer->SetVertexData(reinterpret_cast<uint8_t*>(vertices.data()), sizeof(GuiVertex) * usedVertexCount);
-
-		g_pEnv->_graphicsDevice->SetTexture2D(atlas);
-		g_pEnv->_graphicsDevice->SetVertexShader(_activeBasicShader->GetShaderStage(ShaderStage::VertexShader));
-		g_pEnv->_graphicsDevice->SetPixelShader(_activeBasicShader->GetShaderStage(ShaderStage::PixelShader));
-		g_pEnv->_graphicsDevice->SetInputLayout(_inputLayout);
-		g_pEnv->_graphicsDevice->SetTopology(HexEngine::PrimitiveTopology::TriangleList);
-		g_pEnv->_graphicsDevice->SetIndexBuffer(_fontIndexBuffer);
-		g_pEnv->_graphicsDevice->SetVertexBuffer(0, _fontVertexBuffer);
-		g_pEnv->_graphicsDevice->SetVertexBuffer(1, nullptr);
-		g_pEnv->_graphicsDevice->DrawIndexed(usedIndexCount);
+		ResolveTextOrigin(font, fontSize, align, text, x, y);
+		DrawTextRun(font, fontSize, x, y, colour, text, effects);
 	}
 
 	void GuiRenderer::PushPrintText(IFontResource* font, uint8_t fontSize, int32_t x, int32_t y, const math::Color& colour, uint8_t align, const std::wstring& text)
@@ -1531,8 +1306,23 @@ namespace HexEngine
 		if (font->HasFontSize(fontSize) == false)
 			return;
 
-		list->_atlas.AddTexture(font->GetAtlas(fontSize));
+		ResolveTextOrigin(font, fontSize, align, text, x, y);
 
+		// Deferred to ListDraw, in order with the list's quads.
+		GuiTextRun run;
+		run.font = font;
+		run.fontSize = fontSize;
+		run.x = x;
+		run.y = y;
+		run.colour = colour;
+		run.text = text;
+		run.effects = effects;
+
+		list->AddTextRun(std::move(run));
+	}
+
+	void GuiRenderer::ResolveTextOrigin(IFontResource* font, uint8_t fontSize, uint8_t align, const std::wstring& text, int32_t& x, int32_t& y)
+	{
 		if (align != 0)
 		{
 			int32_t textw, texth;
@@ -1548,82 +1338,187 @@ namespace HexEngine
 				x -= textw;
 		}
 
-		auto instanceBuffer = list->_quadInstance;
-		if (!instanceBuffer)
-		{
-			LOG_CRIT("Trying to render instanced text using a font not owning an instance");
-			return;
-		}
-
-		if (instanceBuffer->HasStarted() == false)
-		{
-			instanceBuffer->Start();
-
-			GuiInstanceData instance;
-			instance.instance = instanceBuffer;
-			list->_instances.push_back(instance);
-		}
-
-		auto atlas = font->GetAtlas(fontSize);
-		auto effectPasses = BuildTextPasses(effects);
-
-		int32_t sx = x;
-		int32_t sy = y;
 		if (_scalingEnabled)
 		{
-			sx = RX(sx, _screenWidth);
-			sy = RY(sy, _screenHeight);
+			x = RX(x, _screenWidth);
+			y = RY(y, _screenHeight);
 		}
+	}
 
-		const int32_t lineStartX = sx;
+	void GuiRenderer::DrawTextRun(IFontResource* font, uint8_t fontSize, int32_t x, int32_t y, const math::Color& colour, const std::wstring& text, const TextEffectSettings& effects)
+	{
+		if (!font || text.empty() || !_activeTextShader || !_textEffectBuffer || !_textInstance)
+			return;
+
+		bool drawShadow = effects.Has(TextEffectFlags::Shadow) && effects.shadowColour.w > 0.0f;
+		bool drawOutline = effects.Has(TextEffectFlags::Outline) && effects.outlineThickness > 0.0f && effects.outlineColour.w > 0.0f;
+		bool drawGlow = effects.Has(TextEffectFlags::Glow) && effects.glowRadius > 0.0f && effects.glowColour.w > 0.0f;
+		const bool gradient = effects.Has(TextEffectFlags::Gradient);
+
+		// Outline, glow and soft shadows read the glyph distance field. A font size builds
+		// it the first time a draw needs it; that replaces the atlas texture, so it has to
+		// happen before GetAtlas() below. Hard shadows and plain text only need coverage.
+		float spread = 0.0f;
+		if ((drawOutline || drawGlow || (drawShadow && effects.shadowSoftness > 0.0f)) && font->EnsureDistanceField(fontSize))
+			spread = static_cast<float>(font->GetDistanceFieldSpread(fontSize));
+
+		// The field is clamped spread px from the glyph edge, so effects reach at most
+		// spread - 1 px past it (outline first, then glow / shadow blur on top).
+		const float reach = std::max(spread - 1.0f, 0.0f);
+		const float outlineWidth = drawOutline ? std::min(effects.outlineThickness, reach) : 0.0f;
+		drawOutline = outlineWidth > 0.0f;
+
+		const float glowRadius = drawGlow ? std::min(effects.glowRadius, reach - outlineWidth) : 0.0f;
+		drawGlow = glowRadius >= 0.5f;
+
+		const float shadowSoftness = (drawShadow && spread > 0.0f) ?
+			std::clamp(effects.shadowSoftness, 0.0f, std::max(reach - outlineWidth - 0.5f, 0.0f)) : 0.0f;
+		const bool hardShadow = outlineWidth <= 0.0f && shadowSoftness <= 0.0f;
+
+		auto atlas = font->GetAtlas(fontSize);
+		if (!atlas || atlas->GetWidth() == 0 || atlas->GetHeight() == 0)
+			return;
+
+		const float invAtlasWidth = 1.0f / static_cast<float>(atlas->GetWidth());
+		const float invAtlasHeight = 1.0f / static_cast<float>(atlas->GetHeight());
+
+		// Glyph cells already include the outline/glow reach (their padding). A shadow
+		// offset moves ink outside the cell, so grow every quad towards the offset.
+		const float shadowX = drawShadow ? effects.shadowOffsetX : 0.0f;
+		const float shadowY = drawShadow ? effects.shadowOffsetY : 0.0f;
+		const int32_t growLeft = static_cast<int32_t>(std::ceil(std::max(-shadowX, 0.0f)));
+		const int32_t growRight = static_cast<int32_t>(std::ceil(std::max(shadowX, 0.0f)));
+		const int32_t growTop = static_cast<int32_t>(std::ceil(std::max(-shadowY, 0.0f)));
+		const int32_t growBottom = static_cast<int32_t>(std::ceil(std::max(shadowY, 0.0f)));
+
+		const math::Color bottomColour = gradient ? effects.gradientColour : colour;
+		const float screenWidth = static_cast<float>(_screenWidth);
+		const float screenHeight = static_cast<float>(_screenHeight);
+
+		_textInstance->Start();
+
+		const int32_t lineStartX = x;
+		int32_t penX = x;
+		int32_t lineTop = y;
 		int32_t lineHeight = fontSize;
-		wchar_t lastCh = 0;
-
-		auto emitInstance = [&](int32_t drawX, int32_t drawY, int32_t drawHeight, GlyphDesc* glyphDesc, const math::Color& passColour)
-		{
-			float scaleX = static_cast<float>(glyphDesc->width) / static_cast<float>(_screenWidth);
-			float scaleY = static_cast<float>(drawHeight) / static_cast<float>(_screenHeight);
-			auto centrePoint = PointToNdc(
-				static_cast<float>(drawX) + (static_cast<float>(glyphDesc->width) / 2.0f),
-				static_cast<float>(drawY) + (static_cast<float>(drawHeight) / 2.0f));
-
-			instanceBuffer->Render(
-				atlas,
-				math::Vector2(centrePoint.x, centrePoint.y),
-				math::Vector2(scaleX, scaleY),
-				math::Vector2(glyphDesc->uv0),
-				math::Vector2(glyphDesc->uv1),
-				passColour,
-				math::Matrix::Identity);
-		};
 
 		for (auto ch : text)
 		{
 			if (ch == '\n')
 			{
-				sx = lineStartX;
-				sy += lineHeight;
-				lastCh = 0;
+				penX = lineStartX;
+				lineTop += lineHeight;
 				continue;
 			}
 
-			auto glyphDesc = font->GetGlyphFromChar(fontSize, ch);
-			if (!glyphDesc)
+			auto glyph = font->GetGlyphFromChar(fontSize, ch);
+			if (!glyph)
 				continue;
 
-			lineHeight = glyphDesc->totalHeight > 0 ? glyphDesc->totalHeight : lineHeight;
+			if (glyph->totalHeight > 0)
+				lineHeight = glyph->totalHeight;
 
-			int32_t penX = sx;
-			int32_t drawX = penX + glyphDesc->offsetX;
-			int32_t drawY = sy;
+			if (glyph->width > 0 && glyph->height > 0)
+			{
+				// Quads stay 1:1 with atlas texels on whole pixels, so plain text samples
+				// texel centres exactly as before.
+				const float quadX = static_cast<float>(penX + glyph->offsetX - growLeft);
+				const float quadY = static_cast<float>(lineTop + glyph->offsetY - growTop);
+				const float quadW = static_cast<float>(glyph->width + growLeft + growRight);
+				const float quadH = static_cast<float>(glyph->height + growTop + growBottom);
 
-			for (const auto& pass : effectPasses)
-				emitInstance(drawX + pass.offsetX, drawY + pass.offsetY, glyphDesc->totalHeight, glyphDesc, pass.colour);
+				const RECT& cellRect = glyph->atlasRect;
 
-			emitInstance(drawX, drawY, glyphDesc->totalHeight, glyphDesc, colour);
+				const math::Vector2 uv0(
+					static_cast<float>(cellRect.left - growLeft) * invAtlasWidth,
+					static_cast<float>(cellRect.top - growTop) * invAtlasHeight);
+				const math::Vector2 uv1(
+					static_cast<float>(cellRect.right + growRight) * invAtlasWidth,
+					static_cast<float>(cellRect.bottom + growBottom) * invAtlasHeight);
 
-			sx = penX + (glyphDesc->advanceX >> 6);
-			lastCh = ch;
+				// The glyph's own cell, inset to texel centres: the shader clamps every
+				// sample to it so the linear filter never reads a neighbouring glyph.
+				// Travels in the first row of the instance's rotation matrix.
+				math::Matrix cell = math::Matrix::Identity;
+				cell._11 = (static_cast<float>(cellRect.left) + 0.5f) * invAtlasWidth;
+				cell._12 = (static_cast<float>(cellRect.top) + 0.5f) * invAtlasHeight;
+				cell._13 = (static_cast<float>(cellRect.right) - 0.5f) * invAtlasWidth;
+				cell._14 = (static_cast<float>(cellRect.bottom) - 0.5f) * invAtlasHeight;
+
+				// The gradient spans the line box; quads that poke out of it extrapolate
+				// (the shader saturates the colour).
+				math::Color quadTopColour = colour;
+				math::Color quadBottomColour = colour;
+				if (gradient && lineHeight > 0)
+				{
+					const float lineTopF = static_cast<float>(lineTop);
+					const float invLineHeight = 1.0f / static_cast<float>(lineHeight);
+					quadTopColour = LerpColour(colour, bottomColour, (quadY - lineTopF) * invLineHeight);
+					quadBottomColour = LerpColour(colour, bottomColour, (quadY + quadH - lineTopF) * invLineHeight);
+				}
+
+				const auto centre = PointToNdc(quadX + quadW * 0.5f, quadY + quadH * 0.5f);
+
+				_textInstance->Render(
+					atlas,
+					math::Vector2(centre.x, centre.y),
+					math::Vector2(quadW / screenWidth, quadH / screenHeight),
+					uv0,
+					uv1,
+					quadTopColour,
+					quadBottomColour,
+					cell);
+			}
+
+			penX += (glyph->advanceX >> 6);
 		}
+
+		const uint32_t glyphCount = static_cast<uint32_t>(_textInstance->GetSize());
+		if (glyphCount == 0)
+			return;
+
+		auto gfxDevice = g_pEnv->_graphicsDevice;
+
+		gfxDevice->SetVertexShader(_activeTextShader->GetShaderStage(ShaderStage::VertexShader));
+		gfxDevice->SetPixelShader(_activeTextShader->GetShaderStage(ShaderStage::PixelShader));
+		gfxDevice->SetInputLayout(_instancedInputLayout);
+		gfxDevice->SetTopology(HexEngine::PrimitiveTopology::TriangleList);
+		gfxDevice->SetIndexBuffer(_instancedIndexBuffer);
+		gfxDevice->SetVertexBuffer(0, _instancedVertexBuffer);
+
+		// Uploads the glyph instances once and binds them to vertex slot 1.
+		_textInstance->Finish();
+
+		TextEffectConstants constants = {};
+		constants.params0 = math::Vector4(0.0f, spread, outlineWidth, glowRadius);
+		constants.params1 = math::Vector4(shadowX * invAtlasWidth, shadowY * invAtlasHeight, shadowSoftness, hardShadow ? 1.0f : 0.0f);
+
+		// One instanced draw per active layer, back to front, so every glyph's shadow
+		// sits under every glyph's glow, outline and fill.
+		auto drawLayer = [&](TextLayer layer, const math::Color& layerColour)
+		{
+			constants.layerColour = layerColour;
+			constants.params0.x = static_cast<float>(layer);
+
+			_textEffectBuffer->Write(&constants, sizeof(constants));
+			gfxDevice->SetConstantBufferPS(TextEffectConstantSlot, _textEffectBuffer);
+
+			// Draws unbind pixel-shader resources, so the atlas is bound per layer.
+			gfxDevice->SetTexture2D(atlas);
+			gfxDevice->DrawIndexedInstanced(6, glyphCount);
+		};
+
+		if (drawShadow)
+			drawLayer(TextLayerShadow, effects.shadowColour);
+
+		if (drawGlow)
+			drawLayer(TextLayerGlow, effects.glowColour);
+
+		if (drawOutline)
+			drawLayer(TextLayerOutline, effects.outlineColour);
+
+		drawLayer(TextLayerFill, colour);
+
+		gfxDevice->SetConstantBufferPS(TextEffectConstantSlot, nullptr);
 	}
 }

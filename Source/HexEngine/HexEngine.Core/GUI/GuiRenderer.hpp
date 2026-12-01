@@ -17,6 +17,7 @@
 namespace HexEngine
 {
 	class IShader;
+	class IConstantBuffer;
 
 	struct GuiVertex
 	{
@@ -101,24 +102,39 @@ namespace HexEngine
 		math::Vector4 PointToNdc(float x, float y);
 		bool CreateInstancedBuffers();
 
+		/** Applies alignment and UI scaling to a text origin (in place). */
+		void ResolveTextOrigin(IFontResource* font, uint8_t fontSize, uint8_t align, const std::wstring& text, int32_t& x, int32_t& y);
+
+		/**
+		 * Draws one string with the text shader: the glyphs go into one instance buffer
+		 * that is drawn once per active layer (shadow, glow, outline, fill), each layer
+		 * computed per pixel from the glyph atlas and this draw's effect settings.
+		 * x/y are the already aligned and scaled top-left of the first line.
+		 */
+		void DrawTextRun(IFontResource* font, uint8_t fontSize, int32_t x, int32_t y, const math::Color& colour, const std::wstring& text, const TextEffectSettings& effects);
+
 	private:
 		Camera* _currentCamera = nullptr;
 		std::shared_ptr<IShader> _basicShader;
 		std::shared_ptr<IShader> _basicHdrShader;
 		std::shared_ptr<IShader> _instancedShader;
 		std::shared_ptr<IShader> _instancedHdrShader;
+		std::shared_ptr<IShader> _textShader;
+		std::shared_ptr<IShader> _textHdrShader;
 		IShader* _activeBasicShader = nullptr;
 		IShader* _activeInstancedShader = nullptr;
+		IShader* _activeTextShader = nullptr;
 
 		IVertexBuffer* _vertexBuffer = nullptr;
 		IIndexBuffer* _indexBuffer = nullptr;
 
-		IVertexBuffer* _fontVertexBuffer = nullptr;
-		IIndexBuffer* _fontIndexBuffer = nullptr;
-
 		IVertexBuffer* _instancedVertexBuffer = nullptr;
 		IIndexBuffer* _instancedIndexBuffer = nullptr;
-		uint32_t _cachedFontBufferSize = 0;
+
+		/** Glyph instances of the string being drawn (one per visible glyph). */
+		std::unique_ptr<UIInstance> _textInstance;
+		/** Per-draw text effect constants (UITextEffectConstants, PS register b6). */
+		IConstantBuffer* _textEffectBuffer = nullptr;
 
 		IInputLayout* _inputLayout = nullptr;
 		IInputLayout* _instancedInputLayout = nullptr;

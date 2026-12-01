@@ -70,6 +70,9 @@
     <HexEngineShader Include="ColourGrade.shader" />
     <HexEngineShader Include="TAAResolve.shader" />
     <HexEngineShader Include="UIInstanced.shader" />
+    <HexEngineShader Include="UIText.shader" />
+    <HexEngineShader Include="UITextHDR.shader" />
+    <None Include="UITextCommon.shader" />
     <HexEngineShader Include="DefaultAnimated.shader" />
     <HexEngineShader Include="ShadowMapGeometryAnimated.shader" />
     <HexEngineShader Include="SSRResolve.shader" />
