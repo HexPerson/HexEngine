@@ -384,5 +384,11 @@ namespace HexEngine
 		float _airPeakY = 0.0f;
 		AirResult _airResult;
 		bool _airResultEvent = false;
+		// Ramp air (runtime): the last on-the-ground surface normal's Y, and
+		// whether this air launched off a steep face. Skate-park air control
+		// (nose follows the flight path, steer = spin) only runs for ramp air,
+		// so hops and kerb drops in the street ride like a normal bike.
+		float _lastGroundNormalY = 1.0f;
+		bool _airFromRamp = false;
 	};
 }

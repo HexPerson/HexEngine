@@ -605,6 +605,27 @@ namespace HexEngine
 			targetLook = _camLookSmoothed;
 		targetLook.Normalize();
 
+		// Keep the look at most ~53 deg off the horizon. With the bike pitched
+		// near vertical (quarter pipe, a tumble in the air) the look direction
+		// ran parallel to the camera's world-up, the view basis degenerated and
+		// the camera flipped about. Heading comes from the look itself, or from
+		// `fallback` when the look is (almost) straight up/down.
+		auto clampLookPitch = [](math::Vector3 look, const math::Vector3& fallback) -> math::Vector3
+		{
+			constexpr float kMaxPitchSin = 0.8f;
+			if (std::fabs(look.y) <= kMaxPitchSin)
+				return look;
+			math::Vector3 flat(look.x, 0.0f, look.z);
+			if (flat.LengthSquared() < 1e-4f)
+				flat = math::Vector3(fallback.x, 0.0f, fallback.z);
+			if (flat.LengthSquared() < 1e-6f)
+				flat = math::Vector3(0.0f, 0.0f, -1.0f);
+			flat.Normalize();
+			const float y = std::copysign(kMaxPitchSin, look.y);
+			return flat * std::sqrt(1.0f - y * y) + math::Vector3(0.0f, y, 0.0f);
+		};
+		targetLook = clampLookPitch(targetLook, _camSmoothInit ? _camLookSmoothed : targetLook);
+
 		if (!_camSmoothInit)
 		{
 			_camEyeSmoothed = targetEye;
@@ -620,6 +641,10 @@ namespace HexEngine
 		_camLookSmoothed += (targetLook - _camLookSmoothed) * al;
 		if (_camLookSmoothed.LengthSquared() < 1e-6f)
 			_camLookSmoothed = targetLook;
+		_camLookSmoothed.Normalize();
+		// Blending between two headings (the bike turning round at the top of a
+		// quarter pipe) can pass close to vertical: clamp the blend as well.
+		_camLookSmoothed = clampLookPitch(_camLookSmoothed, targetLook);
 		_camLookSmoothed.Normalize();
 
 		// Move the camera entity transform to the seat. The physics->transform
@@ -1656,6 +1681,11 @@ namespace HexEngine
 				_takeoffY = pos.y;
 				_airPeakY = pos.y;
 				_airSpinDegrees = 0.0f;
+				// Ramp air = left the ground off a steep face (kicker lip, quarter
+				// pipe), ~20 deg+. Hops, kerb drops and bumps in the street are not
+				// ramp air: the skate-park air behaviour (nose follows the flight
+				// path, steer = spin) stays off for them.
+				_airFromRamp = _lastGroundNormalY < 0.94f;
 			}
 			_airPeakY = std::max(_airPeakY, pos.y);
 			_airborneTime += dt;
@@ -1688,7 +1718,12 @@ namespace HexEngine
 			}
 			_airborneTime = 0.0f;
 			_airSpinDegrees = 0.0f;
+			_airFromRamp = false;
+			if (contact)
+				_lastGroundNormalY = groundNormal.y;
 		}
+		// Skate-park air control only for a real ramp launch on a ramp-riding bike.
+		const bool rampAir = _tuning.rampRiding && airborneNow && _airFromRamp;
 
 		// Lost balance: the bike rearing up against a kerb face or going over
 		// sideways (well past the ~24 deg max lean) - the rider can't stay on.
@@ -1781,7 +1816,16 @@ namespace HexEngine
 			math::Vector3 heading(fwd.x, 0.0f, fwd.z);
 			float measuredYawRate = 0.0f;   // rad/s about world +Y
 			bool rateValid = false;
-			if (heading.LengthSquared() > 1e-6f)
+			// Pitched steeply (nose up a quarter pipe or down a drop) the flat
+			// heading shrinks to nothing and its angle swings wildly frame to frame:
+			// a "yaw rate" read from it is noise, and torquing against that noise
+			// spun the bike round. Below ~0.3 (fwd within ~17 deg of vertical)
+			// steering pauses and the rate is re-seeded once the nose comes down.
+			if (heading.LengthSquared() < 0.09f)
+			{
+				_hasPrevHeading = false;
+			}
+			else
 			{
 				heading.Normalize();
 				if (_hasPrevHeading)
@@ -1792,7 +1836,7 @@ namespace HexEngine
 					// A bike can't yaw at 6 rad/s (~340 deg/s): a jump that big is a
 					// teleport/respawn, not motion - skip this step rather than
 					// "correcting" it with a huge torque kick.
-					rateValid = std::fabs(measuredYawRate) < (_tuning.rampRiding && airborneNow ? 10.0f : 6.0f);
+					rateValid = std::fabs(measuredYawRate) < (rampAir ? 10.0f : 6.0f);
 					if (rateValid && airborneNow)
 						_airSpinDegrees += measuredYawRate * dt * 57.2957795f;
 				}
@@ -1807,8 +1851,13 @@ namespace HexEngine
 				const float speedAbs = std::fabs(_forwardSpeed);
 				const float rateFromRadius = speedAbs / std::max(_tuning.minTurnRadius, 0.1f);
 				float rateMag = std::clamp(rateFromRadius, _tuning.standYawRate * kDegToRad, _tuning.maxYawRate * kDegToRad);
-				if (_tuning.rampRiding && airborneNow && _airborneTime > 0.1f)
-					rateMag = _tuning.airSpinRate * kDegToRad;   // spins (180 / 360) off a ramp
+				if (rampAir && _airborneTime > 0.1f)
+				{
+					// Spins (180 / 360) off a ramp, eased in over ~0.2 s so a steer
+					// held through the lip doesn't whip the bike round on take-off.
+					const float spinIn = std::clamp((_airborneTime - 0.1f) / 0.2f, 0.0f, 1.0f);
+					rateMag = std::lerp(rateMag, _tuning.airSpinRate * kDegToRad, spinIn);
+				}
 				const float targetYawRate = _input.steer * steerDir * _tuning.forwardSign * rateMag;
 				_body->ApplyTorque(up * ((targetYawRate - measuredYawRate) * _tuning.steer * mass));
 			}
@@ -1821,20 +1870,32 @@ namespace HexEngine
 		if (_tuning.rampRiding && contact && !airborneNow)
 			groundFollow = 0.5f + 0.5f * std::clamp((0.97f - groundNormal.y) / 0.3f, 0.0f, 1.0f);   // steep: hug the ramp
 		math::Vector3 targetGroundUp = math::Vector3::Lerp(worldUp, groundNormal, groundFollow);
-		if (_tuning.rampRiding && airborneNow && _airborneTime > 0.15f && vel.Length() > 2.5f)
+		if (rampAir && _airborneTime > 0.15f)
 		{
-			// Nose follows the flight path: up the face, round at the top, down again.
-			math::Vector3 velDir = vel;
-			velDir.Normalize();
-			math::Vector3 a = velDir.Cross(right);
-			if (a.Dot(up) < 0.0f)
-				a = -a;
-			if (a.LengthSquared() > 1e-4f)
-				targetGroundUp = a;
+			// Nose follows the flight path: up the face, round at the top, down
+			// again. Only the part of the velocity in the bike's own pitch plane
+			// counts: after a spin the bike travels sideways and the full velocity
+			// crossed with `right` collapsed to a near-random axis (the upright
+			// torque then flung the bike about). Faded in, and skipped when the
+			// in-plane speed is too small to give a direction.
+			const math::Vector3 velPlane = vel - right * vel.Dot(right);
+			const float planeSpeed = velPlane.Length();
+			if (planeSpeed > 2.5f && planeSpeed > 0.6f * vel.Length())
+			{
+				math::Vector3 a = (velPlane / planeSpeed).Cross(right);
+				if (a.Dot(up) < 0.0f)
+					a = -a;
+				if (a.LengthSquared() > 1e-4f)
+				{
+					a.Normalize();
+					const float follow = std::clamp((_airborneTime - 0.15f) / 0.2f, 0.0f, 1.0f);
+					targetGroundUp = math::Vector3::Lerp(targetGroundUp, a, follow);
+				}
+			}
 		}
 		if (targetGroundUp.LengthSquared() > 1e-5f)
 			targetGroundUp.Normalize();
-		const float leanRoll = (_tuning.rampRiding && airborneNow) ? 0.0f : _input.steer * _tuning.lean * speedFactor;
+		const float leanRoll = rampAir ? 0.0f : _input.steer * _tuning.lean * speedFactor;
 		const math::Quaternion leanQ = math::Quaternion::CreateFromAxisAngle(fwd, leanRoll);
 		math::Vector3 targetUp = math::Vector3::Transform(targetGroundUp, leanQ);
 		const math::Vector3 uprightAxis = up.Cross(targetUp); // ~sin(angle) * rotation axis
