@@ -1827,9 +1827,48 @@ namespace HexEditor
 			});
 	}
 
+	void EditorUI::SyncSceneViewRenderSize()
+	{
+		if (_sceneView == nullptr || _projectLoading.load() || HexEngine::g_pEnv->_sceneManager == nullptr)
+			return;
+
+		const HexEngine::Point size = _sceneView->GetSceneViewportSize();
+		if (size.x < 16 || size.y < 16)
+			return;
+
+		int32_t appliedW = 0, appliedH = 0;
+		const bool applied = HexEngine::Camera::GetMainViewSizeOverride(appliedW, appliedH);
+		if (!applied || appliedW != size.x || appliedH != size.y)
+		{
+			// Wall clock: the frame time is 0 while the simulation is paused.
+			const uint64_t nowMs = GetTickCount64();
+			if (size.x != _sceneViewPendingSize.x || size.y != _sceneViewPendingSize.y)
+			{
+				_sceneViewPendingSize = size;
+				_sceneViewPendingSinceMs = nowMs;
+			}
+			// The first size applies at once; later changes (window resize) wait
+			// until the panel has stopped changing for a moment.
+			if (applied && nowMs - _sceneViewPendingSinceMs < 250)
+				return;
+
+			HexEngine::Camera::SetMainViewSizeOverride(size.x, size.y);
+			LOG_INFO("Scene view: rendering at the Scene panel's %dx%d", size.x, size.y);
+		}
+
+		// Whichever camera is main right now (the editor camera, the game's in
+		// play, a prefab stage's) shows at that size; the renderer follows it.
+		if (auto scene = HexEngine::g_pEnv->_sceneManager->GetCurrentScene(); scene != nullptr)
+		{
+			if (auto camera = scene->GetMainCamera(); camera != nullptr)
+				camera->SetDisplaySize(size.x, size.y);
+		}
+	}
+
 	void EditorUI::Update(float frameTime)
 	{
 		CheckCentralDockRoamState();
+		SyncSceneViewRenderSize();
 		_integrator.Update();
 
 		// Deferred from the project-load worker thread (see OnProjectManagerCompleted).

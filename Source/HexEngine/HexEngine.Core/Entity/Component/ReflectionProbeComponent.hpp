@@ -107,6 +107,8 @@ namespace HexEngine
 		static const ReflectionProbeComponent* s_captureInFlight;
 
 		void EnsureRig();
+		// Rig camera viewport = the shared render buffers' size (re-checked per capture).
+		void SizeRigToRenderBuffers();
 		void OrientRigForFace(int32_t face);
 		void DestroyRig();
 

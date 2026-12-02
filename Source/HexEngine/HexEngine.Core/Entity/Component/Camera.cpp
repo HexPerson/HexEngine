@@ -86,10 +86,22 @@ namespace HexEngine
 	Camera::Camera(Entity* entity) :
 		UpdateComponent(entity)
 	{
-		SetPespectiveParameters(gCameraDefaultFov, g_pEnv->GetAspectRatio(), 0.1f, r_cameraViewDistance._val.f32);
+		uint32_t width = 0, height = 0;
+		int32_t viewW = 0, viewH = 0;
+		if (GetMainViewSizeOverride(viewW, viewH))
+		{
+			// Editor: the Scene panel, not the whole window.
+			width = (uint32_t)viewW;
+			height = (uint32_t)viewH;
+		}
+		else
+		{
+			g_pEnv->_graphicsDevice->GetBackBufferDimensions(width, height);
+		}
 
-		uint32_t width, height;
-		g_pEnv->_graphicsDevice->GetBackBufferDimensions(width, height);
+		SetPespectiveParameters(gCameraDefaultFov,
+			(width > 0 && height > 0) ? (float)width / (float)height : g_pEnv->GetAspectRatio(),
+			0.1f, r_cameraViewDistance._val.f32);
 
 		SetViewport(math::Viewport(0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f));
 
@@ -149,6 +161,66 @@ namespace HexEngine
 			return scene != nullptr && scene->GetMainCamera() == cam &&
 				!HEX_HASFLAG(scene->GetFlags(), SceneFlags::Utility);
 		}
+
+		// Camera::SetMainViewSizeOverride (the editor's Scene panel size).
+		int32_t s_mainViewWidth = 0;
+		int32_t s_mainViewHeight = 0;
+	}
+
+	void Camera::SetMainViewSizeOverride(int32_t width, int32_t height)
+	{
+		s_mainViewWidth = std::max(0, width);
+		s_mainViewHeight = std::max(0, height);
+	}
+
+	bool Camera::GetMainViewSizeOverride(int32_t& width, int32_t& height)
+	{
+		if (s_mainViewWidth <= 0 || s_mainViewHeight <= 0)
+			return false;
+		width = s_mainViewWidth;
+		height = s_mainViewHeight;
+		return true;
+	}
+
+	void Camera::SetDisplaySize(int32_t width, int32_t height)
+	{
+		if (width <= 0 || height <= 0)
+			return;
+
+		if ((int32_t)_viewport.width != width || (int32_t)_viewport.height != height)
+		{
+			SetPespectiveParameters(_fov, (float)width / (float)height, _screenNear, _screenFar);
+			// Also flags an active upscaler: on the next Update it re-derives its
+			// internal size from this viewport and resizes the renderer itself.
+			SetViewport(math::Viewport(0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f));
+		}
+		// Our upscaler is about to re-derive its internal size and resize the
+		// renderer itself (next Update), or already holds it at that size.
+		if (_dlssValueChanged || _fsrValueChanged || g_pEnv->_sceneRenderer == nullptr)
+			return;
+		if (s_rendererUpscaled && s_upscalerOwner == this)
+			return;
+
+		// Native (including an upscaler that's on but unsupported on this GPU):
+		// the shared renderer's buffers must be exactly this size - the
+		// fullscreen passes map the viewport onto the whole buffer. Checked every
+		// call, not only on a viewport change: a camera created at this size
+		// already (Camera::SetMainViewSizeOverride) still finds the renderer at
+		// whatever size it had. Skipped while another live main camera holds the
+		// renderer at an upscaler's internal size.
+		if (!IsActiveMainCamera(this) ||
+			(s_upscalerOwner != nullptr && s_upscalerOwner != this && IsActiveMainCamera(s_upscalerOwner)))
+			return;
+
+		ITexture2D* beauty = g_pEnv->_sceneRenderer->GetBeautyTexture();
+		if (beauty == nullptr || (int32_t)beauty->GetWidth() != width || (int32_t)beauty->GetHeight() != height)
+		{
+			LOG_INFO("Main camera output %dx%d: resizing the renderer", width, height);
+			g_pEnv->_sceneRenderer->Resize(width, height);
+		}
+		if (s_upscalerOwner != this)
+			s_upscalerOwner = nullptr;
+		s_rendererUpscaled = false;
 	}
 
 	Camera::~Camera()

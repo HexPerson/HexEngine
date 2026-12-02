@@ -155,7 +155,7 @@ namespace HexEngine
 
 		
 
-		math::Matrix tempProjection = math::Matrix::CreatePerspectiveFieldOfView(ToRadian(camera->GetFov()), g_pEnv->GetAspectRatio(), fmin, fmax);
+		math::Matrix tempProjection = math::Matrix::CreatePerspectiveFieldOfView(ToRadian(camera->GetFov()), camera->GetAspectRatio(), fmin, fmax);
 
 		dx::BoundingFrustum::CreateFromMatrix(_lightBoundingFrustums[cascadeIdx], tempProjection, true);
 

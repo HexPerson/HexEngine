@@ -1262,6 +1262,45 @@ namespace HexEngine
 		_autoExposure.Create();
 	}
 
+	namespace
+	{
+		// Last display size EnsureDisplayTarget was asked for (0 = not yet: use
+		// the back buffer). Kept out of the class so its layout doesn't change.
+		int32_t s_displayTargetWidth = 0;
+		int32_t s_displayTargetHeight = 0;
+	}
+
+	void SceneRenderer::EnsureDisplayTarget(int32_t width, int32_t height)
+	{
+		if (width <= 0 || height <= 0)
+			return;
+		if (_dlssTarget != nullptr && (int32_t)_dlssTarget->GetWidth() == width && (int32_t)_dlssTarget->GetHeight() == height)
+			return;
+
+		SAFE_DELETE(_dlssTarget);
+		s_displayTargetWidth = width;
+		s_displayTargetHeight = height;
+
+		const auto MsaaLevel = g_pEnv->_graphicsDevice->GetCurrentMSAALevel();
+		// Same format as beauty (CreateRenderTargets' BEAUTY_FORMAT).
+		const DXGI_FORMAT BEAUTY_FORMAT = HexEngine::detail::ShimToDxgiFormat(g_pEnv->_graphicsDevice->GetDesiredBackBufferFormat());
+		_dlssTarget = g_pEnv->_graphicsDevice->CreateTexture2D(
+			width,
+			height,
+			BEAUTY_FORMAT,
+			1,
+			D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
+			0, MsaaLevel, 0,
+			nullptr,
+			(D3D11_CPU_ACCESS_FLAG)0,
+			MsaaLevel > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D,
+			D3D11_UAV_DIMENSION_TEXTURE2D,
+			MsaaLevel > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D);
+
+		if (_dlssTarget != nullptr)
+			_dlssTarget->SetDebugName("_dlssTarget");
+	}
+
 	void SceneRenderer::Resize(int32_t width, int32_t height)
 	{
 		std::unique_lock lock(_lock);
@@ -1860,24 +1899,16 @@ namespace HexEngine
 			(i == 0 ? _sunShaftsRTA : _sunShaftsRTB) = rt;
 		}
 
-		// DLSS target should be full screen
-		uint32_t backBufferWidth, backBufferHeight;
-		g_pEnv->_graphicsDevice->GetBackBufferDimensions(backBufferWidth, backBufferHeight);
-
-		_dlssTarget = g_pEnv->_graphicsDevice->CreateTexture2D(
-			backBufferWidth,
-			backBufferHeight,
-			BEAUTY_FORMAT,
-			1,
-			D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
-			0, MsaaLevel, 0,
-			nullptr,
-			(D3D11_CPU_ACCESS_FLAG)0,
-			MsaaLevel > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D,
-			D3D11_UAV_DIMENSION_TEXTURE2D,
-			MsaaLevel > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D);
-
-		_dlssTarget->SetDebugName("_dlssTarget");
+		// Upscaler output at the DISPLAY size (the camera's output): the back
+		// buffer until a camera asks for something else - in the editor that's
+		// the Scene panel (EnsureDisplayTarget, called before every upscale).
+		{
+			uint32_t displayWidth = (uint32_t)s_displayTargetWidth, displayHeight = (uint32_t)s_displayTargetHeight;
+			if (displayWidth == 0 || displayHeight == 0)
+				g_pEnv->_graphicsDevice->GetBackBufferDimensions(displayWidth, displayHeight);
+			SAFE_DELETE(_dlssTarget);
+			EnsureDisplayTarget((int32_t)displayWidth, (int32_t)displayHeight);
+		}
 
 		_bloomEffect = new Bloom();
 		_bloomEffect->Create(width, height); // full res - the chain sizes itself
@@ -5252,6 +5283,15 @@ namespace HexEngine
 
 			if (canPostProcess)
 			{
+				// The upscaler writes the camera's OUTPUT size (the Scene panel in
+				// the editor, the back buffer in a game), which the overlay chain
+				// then ping-pongs with the camera RT - the two must match exactly.
+				if (_currentCamera->IsUpscalingEnabled() && !_currentCamera->IsEnvironmentCapture())
+				{
+					const auto& displayVp = _currentCamera->GetDisplayViewport();
+					EnsureDisplayTarget((int32_t)displayVp.width, (int32_t)displayVp.height);
+				}
+
 				if (IsFsrActive() && _dlssTarget != nullptr)
 				{
 					// Render-res HDR beauty -> display-res _dlssTarget, then the
@@ -5265,7 +5305,8 @@ namespace HexEngine
 						// Plain bilinear stretch so a failed dispatch still presents a
 						// whole frame (the overlay chain needs display-sized buffers).
 						g_pEnv->_graphicsDevice->SetRenderTarget(_dlssTarget);
-						g_pEnv->_graphicsDevice->SetViewport(g_pEnv->_graphicsDevice->GetBackBufferViewport());
+						g_pEnv->_graphicsDevice->SetViewport(Viewport(0.0f, 0.0f,
+							(float)_dlssTarget->GetWidth(), (float)_dlssTarget->GetHeight()));
 						guiRenderer->FullScreenTexturedQuad(_beautyRT);
 					}
 
@@ -5383,7 +5424,10 @@ namespace HexEngine
 					? _hdrOutputShader.get() : _tonemapShader.get();
 
 				g_pEnv->_graphicsDevice->SetRenderTarget(_currentCamera->GetRenderTarget());
-				g_pEnv->_graphicsDevice->SetViewport(g_pEnv->_graphicsDevice->GetBackBufferViewport());
+				// 1:1 with beauty (the renderer's size), not the back buffer: the
+				// editor renders at the Scene panel's size.
+				g_pEnv->_graphicsDevice->SetViewport(Viewport(0.0f, 0.0f,
+					(float)_beautyRT->GetWidth(), (float)_beautyRT->GetHeight()));
 				// P4.7/P4.9: beauty t0 + colour LUT t1 + blue-noise t2 (see the
 				// overlay path).
 				g_pEnv->_graphicsDevice->SetBoundResourceIndex(0);
@@ -5412,7 +5456,10 @@ namespace HexEngine
 			return;
 		}
 
-		g_pEnv->_graphicsDevice->SetViewport(g_pEnv->_graphicsDevice->GetBackBufferViewport());
+		// The chain's buffers are `beauty`'s size (the renderer's, or the
+		// upscaler's display-size output) - not necessarily the back buffer's:
+		// the editor renders at the Scene panel's size.
+		g_pEnv->_graphicsDevice->SetViewport(Viewport(0.0f, 0.0f, (float)beauty->GetWidth(), (float)beauty->GetHeight()));
 		g_pEnv->_graphicsDevice->SetBlendState(BlendState::Opaque);
 
 		if (auto guiRenderer = g_pEnv->GetUIManager().GetRenderer(); guiRenderer != nullptr)

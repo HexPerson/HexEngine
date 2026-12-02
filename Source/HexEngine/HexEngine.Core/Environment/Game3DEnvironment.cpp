@@ -1173,13 +1173,19 @@ namespace HexEngine
 		_windowWidth = width;
 		_windowHeight = height;
 
+		// The main camera's output: the window, or the editor's Scene panel
+		// (Camera::SetMainViewSizeOverride; the editor re-sends it once its
+		// panel has settled at the new window size).
+		int32_t viewWidth = (int32_t)width, viewHeight = (int32_t)height;
+		Camera::GetMainViewSizeOverride(viewWidth, viewHeight);
+
 		if (width > 0 && height > 0)
 		{
 			if (_graphicsDevice)
 				_graphicsDevice->Resize(window, width, height);
 
 			if (_sceneRenderer)
-				_sceneRenderer->Resize(width, height);
+				_sceneRenderer->Resize(viewWidth, viewHeight);
 		}
 
 		if (_sceneManager)
@@ -1188,9 +1194,9 @@ namespace HexEngine
 			{
 				if (auto mainCamera = currentScene->GetMainCamera(); mainCamera != nullptr)
 				{
-					mainCamera->SetPespectiveParameters(mainCamera->GetFov(), GetAspectRatio(), mainCamera->GetNearZ(), mainCamera->GetFarZ());
+					mainCamera->SetPespectiveParameters(mainCamera->GetFov(), (float)viewWidth / (float)std::max(1, viewHeight), mainCamera->GetNearZ(), mainCamera->GetFarZ());
 
-					mainCamera->SetViewport(math::Viewport(0.0f, 0.0f, (float)_windowWidth, (float)_windowHeight));
+					mainCamera->SetViewport(math::Viewport(0.0f, 0.0f, (float)viewWidth, (float)viewHeight));
 				}
 			}
 		}

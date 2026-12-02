@@ -119,10 +119,44 @@ namespace HexEngine
 		return const_cast<Entity*>(GetEntity())->GetWorldTM().Translation();
 	}
 
+	void ReflectionProbeComponent::SizeRigToRenderBuffers()
+	{
+		if (_rigCamera == nullptr)
+			return;
+
+		// The SHARED render buffers' size - the renderer's, which is not the back
+		// buffer when an upscaler renders smaller or the editor renders at its
+		// Scene panel's size. (See EnsureRig for why it must be the full buffer.)
+		uint32_t bufW = 0, bufH = 0;
+		if (ITexture2D* beauty = g_pEnv->_sceneRenderer != nullptr ? g_pEnv->_sceneRenderer->GetBeautyTexture() : nullptr; beauty != nullptr)
+		{
+			bufW = (uint32_t)beauty->GetWidth();
+			bufH = (uint32_t)beauty->GetHeight();
+		}
+		if (bufW == 0 || bufH == 0)
+			g_pEnv->_graphicsDevice->GetBackBufferDimensions(bufW, bufH);
+		if (bufW == 0 || bufH == 0)
+			return;
+
+		const math::Viewport& current = _rigCamera->GetViewport();
+		if ((uint32_t)current.width == bufW && (uint32_t)current.height == bufH)
+			return;
+
+		const float square = (float)std::min(bufW, bufH);
+		_rigCamera->SetPespectiveParameters(90.0f, (float)bufW / (float)bufH, 0.1f, 1000.0f);
+		_rigCamera->SetViewportWithTargetSize(
+			math::Viewport(0.0f, 0.0f, (float)bufW, (float)bufH, 0.0f, 1.0f),
+			(int32_t)square, (int32_t)square);
+	}
+
 	void ReflectionProbeComponent::EnsureRig()
 	{
 		if (_rigEntity != nullptr)
+		{
+			// The renderer may have been resized since the rig was made.
+			SizeRigToRenderBuffers();
 			return;
+		}
 
 		Scene* scene = GetEntity()->GetScene();
 		if (scene == nullptr)
@@ -185,13 +219,7 @@ namespace HexEngine
 		// the prefilter expects. The render target stays square because that
 		// square is all we keep - see the copy in
 		// SceneRenderer::RenderPostProcessing's environment-capture branch.
-		uint32_t bbW = 0, bbH = 0;
-		g_pEnv->_graphicsDevice->GetBackBufferDimensions(bbW, bbH);
-		const float square = (float)std::min(bbW, bbH);
-		_rigCamera->SetPespectiveParameters(90.0f, (float)bbW / (float)bbH, 0.1f, 1000.0f);
-		_rigCamera->SetViewportWithTargetSize(
-			math::Viewport(0.0f, 0.0f, (float)bbW, (float)bbH, 0.0f, 1.0f),
-			(int32_t)square, (int32_t)square);
+		SizeRigToRenderBuffers();
 		// Marks this as an offline capture: the renderer skips SSR/NRD and TAA
 		// for it, and won't sample reflection probes into the capture. Without
 		// this the NRD denoiser asserts - its buffers are main-camera sized while

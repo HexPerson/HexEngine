@@ -119,6 +119,9 @@ namespace HexEngine
 
 		void CreateShaders();
 		void CreateRenderTargets(int32_t width, int32_t height);
+		// Upscaler output (_dlssTarget) at the camera's DISPLAY size, which isn't
+		// the back buffer in the editor (the Scene panel). Recreated on a change.
+		void EnsureDisplayTarget(int32_t width, int32_t height);
 		// SSR chain targets (march MRTs, history, NRD output, half-res guides).
 		// width/height are the FULL viewport; r_ssrHalfRes decides the actual
 		// size. Idempotent - deletes and recreates, so RenderSSR can call it

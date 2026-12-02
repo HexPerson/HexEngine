@@ -157,6 +157,9 @@ public:
 		void HandleDeletetionImpl(HexEngine::Element* element);
 
 		void CheckCentralDockRoamState();
+		// Render the main camera (editor camera, or the game's in play) at the
+		// Scene panel's size rather than the whole window's.
+		void SyncSceneViewRenderSize();
 		void TryBeginPendingComponentEdit(HexEngine::InputEvent event, HexEngine::InputData* data);
 		void TryCommitPendingComponentEdit(HexEngine::InputEvent event, HexEngine::InputData* data);
 		bool IsFocusedElementWithinInspector() const;
@@ -208,6 +211,10 @@ public:
 		Inspector* _rightDock = nullptr;
 		SceneView* _sceneView = nullptr;
 		Explorer* _lowerDock = nullptr;
+		// SyncSceneViewRenderSize: a new Scene panel size waits to settle (each
+		// renderer resize rebuilds every full-screen buffer).
+		HexEngine::Point _sceneViewPendingSize;
+		uint64_t _sceneViewPendingSinceMs = 0;
 		HexEngine::LineEdit* _entitySearch = nullptr;
 		EntityList* _entityList = nullptr;
 

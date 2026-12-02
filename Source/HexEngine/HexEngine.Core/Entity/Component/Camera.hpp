@@ -111,6 +111,18 @@ namespace HexEngine
 		bool IsUpscalingEnabled() const { return IsDLSSEnabled() || IsFSREnabled(); }
 		const math::Viewport& GetDisplayViewport() const { return _viewport; }
 
+		// The size the main camera is shown at when that isn't the whole window:
+		// the editor's Scene panel. New cameras and window resizes use it instead
+		// of the back-buffer size. 0 x 0 (the default) = the back buffer, which is
+		// what a standalone game always uses.
+		static void SetMainViewSizeOverride(int32_t width, int32_t height);
+		static bool GetMainViewSizeOverride(int32_t& width, int32_t& height);
+
+		// Resize this camera's output: projection aspect, viewport and render
+		// target. When it's the active main camera the shared renderer follows
+		// (an active upscaler re-derives its internal size and resizes it).
+		void SetDisplaySize(int32_t width, int32_t height);
+
 		float GetYaw();
 		float GetPitch();
 		float GetRoll();
