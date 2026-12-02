@@ -1475,7 +1475,9 @@ namespace HexEngine
 					// the wheels, so in the air over a ledge or after a hop this
 					// damping capped the fall at ~g / (suspDamping/2) = ~1 m/s - the
 					// bike "floated" down. Wheel within 10 cm = actually touching.
-					if (_hopAirGrace <= 0.0f && hit.distance - probeUp < 0.10f)
+					// Also off at a ramp's foot (ramp riding): both wheels still read
+					// flat road there, and this ate the lift the face gave the nose.
+					if (_hopAirGrace <= 0.0f && _rampAheadTimer <= 0.0f && hit.distance - probeUp < 0.10f)
 					{
 						const float dampAccel = -vel.y * suspDamp * 0.5f;
 						_body->ApplyForceToCenterOfMass(worldUp * (dampAccel * mass));
@@ -1573,6 +1575,77 @@ namespace HexEngine
 			_hopKickLeft -= dt;
 		}
 
+		if (!_chassisSized)
+		{
+			// Half length/width from the mesh parts (local AABBs, like the wheel line).
+			// Used by kerb climbing and the ramp-ahead probe.
+			float maxZ = 0.0f, maxX = 0.0f;
+			const auto extendBy = [&](Entity* e, const math::Vector3& offset)
+			{
+				if (e == nullptr || e->GetComponent<StaticMeshComponent>() == nullptr)
+					return;
+				const dx::BoundingBox b = e->GetAABB();
+				const math::Vector3 s = e->GetScale();
+				maxZ = std::max(maxZ, std::fabs(offset.z) + std::fabs(b.Center.z * s.z) + b.Extents.z * std::fabs(s.z));
+				maxX = std::max(maxX, std::fabs(offset.x) + std::fabs(b.Center.x * s.x) + b.Extents.x * std::fabs(s.x));
+			};
+			extendBy(GetEntity(), math::Vector3::Zero);
+			for (Entity* child : GetEntity()->GetChildren())
+				if (child != nullptr)
+					extendBy(child, child->GetPosition());
+			if (maxZ > 0.1f)
+			{
+				_chassisHalfLength = maxZ;
+				_chassisHalfWidth = std::max(0.2f, maxX);
+			}
+			_chassisSized = true;
+		}
+
+		// Ramp ahead (ramp riding). Riding into a ramp, the capsule's nose meets
+		// the face while both wheel rays still read flat road, so the seam guard
+		// below and the wheel-ray damping cancelled the lift the face gave and the
+		// ramp acted as a wall (6 -> 2 m/s in 0.3 s = an "impact" crash). A hop
+		// landing into a transition did the same at a steeper part of the curve.
+		// Probe ahead at the wheel line: a rising face there turns those off, and
+		// once the nose is on it the velocity is turned along the face (speed
+		// kept), the way a wheel rolls onto a slope instead of stopping at it.
+		{
+			const float prevRampAhead = _rampAheadTimer;
+			_rampAheadTimer = std::max(0.0f, _rampAheadTimer - dt);
+			if (_tuning.rampRiding && !hover && _playerControlled && !_crashed && std::fabs(_forwardSpeed) > 0.5f && dt > 0.0f)
+			{
+				const math::Vector3 travel = fwdGround * (_forwardSpeed >= 0.0f ? 1.0f : -1.0f);
+				const math::Vector3 from = pos + up * (bottomLocalY + 0.12f);
+				const float reach = _chassisHalfLength + 0.35f + hSpeed * 0.05f;
+				RayHit ahead;
+				if (g_pEnv->_physicsSystem->RayCastScene(from, travel, reach, &ahead, _body) > 0 && ahead.distance > 0.02f)
+				{
+					const math::Vector3 n = ahead.normal;
+					// Tilted up (not a wall, not the road) and facing the bike.
+					if (n.y > 0.3f && n.y < 0.985f && n.Dot(travel) < -0.05f)
+					{
+						_rampAheadTimer = 0.4f;
+						const float into = vel.Dot(n);
+						bool turned = false;
+						if (ahead.distance < _chassisHalfLength + 0.1f && into < -0.05f)
+						{
+							const math::Vector3 along = vel - n * into;
+							const float alongLen = along.Length();
+							if (alongLen > 0.1f)
+							{
+								const math::Vector3 target = along * (vel.Length() / alongLen);
+								_body->ApplyForceToCenterOfMass((target - vel) * (mass / dt));
+								turned = true;
+							}
+						}
+						if (_tuning.debug && (prevRampAhead <= 0.0f || turned))
+							LOG_INFO("bike: ramp ahead d=%.2f n.y=%.2f into=%.2f hs=%.2f vy=%.2f%s",
+								ahead.distance, n.y, into, hSpeed, vel.y, turned ? " -> turned along face" : "");
+					}
+				}
+			}
+		}
+
 		// Seam guard. Roads are built from separate box colliders; crossing the
 		// join between two LEVEL boxes, PhysX can generate a contact against the
 		// next box's edge ("ghost collision") and pop the vehicle up 2-10 cm
@@ -1583,7 +1656,7 @@ namespace HexEngine
 		{
 			const bool flat = !hover && flatHits > 0 && flatHits == grounded;
 			const float groundY = flat ? groundYSum / (float)flatHits : 0.0f;
-			if (flat && wheelsDown && _hasPrevGroundY && _hopAirGrace <= 0.0f && _hopKickLeft <= 0.0f &&
+			if (flat && wheelsDown && _hasPrevGroundY && _hopAirGrace <= 0.0f && _hopKickLeft <= 0.0f && _rampAheadTimer <= 0.0f &&
 				groundY <= _prevGroundY + 0.005f && vel.y > 0.05f && dt > 0.0f)
 			{
 				_body->ApplyForceToCenterOfMass(worldUp * (-vel.y / dt * mass));
@@ -1600,31 +1673,6 @@ namespace HexEngine
 		_stepCooldown = std::max(0.0f, _stepCooldown - dt);
 		if (_tuning.stepHeight > 0.0f && _playerControlled && !_crashed && contact && _stepCooldown <= 0.0f)
 		{
-			if (!_chassisSized)
-			{
-				// Half length/width from the mesh parts (local AABBs, like the wheel line).
-				float maxZ = 0.0f, maxX = 0.0f;
-				const auto extendBy = [&](Entity* e, const math::Vector3& offset)
-				{
-					if (e == nullptr || e->GetComponent<StaticMeshComponent>() == nullptr)
-						return;
-					const dx::BoundingBox b = e->GetAABB();
-					const math::Vector3 s = e->GetScale();
-					maxZ = std::max(maxZ, std::fabs(offset.z) + std::fabs(b.Center.z * s.z) + b.Extents.z * std::fabs(s.z));
-					maxX = std::max(maxX, std::fabs(offset.x) + std::fabs(b.Center.x * s.x) + b.Extents.x * std::fabs(s.x));
-				};
-				extendBy(GetEntity(), math::Vector3::Zero);
-				for (Entity* child : GetEntity()->GetChildren())
-					if (child != nullptr)
-						extendBy(child, child->GetPosition());
-				if (maxZ > 0.1f)
-				{
-					_chassisHalfLength = maxZ;
-					_chassisHalfWidth = std::max(0.2f, maxX);
-				}
-				_chassisSized = true;
-			}
-
 			float dir = 0.0f;
 			if (_input.throttle > 0.01f)
 				dir = 1.0f;
@@ -1706,7 +1754,11 @@ namespace HexEngine
 				// Ramp riding forgives a little more (landing into a transition).
 				const float limit = _tuning.rampRiding ? std::max(_tuning.crashLandAngle, 50.0f) : _tuning.crashLandAngle;
 				if (tiltDeg > limit)
+				{
+					if (_tuning.debug)
+						LOG_INFO("bike: bad landing tilt=%.1f limit=%.1f air=%.2fs gN.y=%.2f vy=%.2f", tiltDeg, limit, _airborneTime, groundNormal.y, _lastVerticalSpeed);
 					TriggerCrash("bad landing", hSpeed);
+				}
 			}
 			if (_airborneTime > 0.25f && _playerControlled)
 			{
@@ -1735,7 +1787,12 @@ namespace HexEngine
 			const math::Vector3 balanceUp = _tuning.rampRiding ? groundNormal : worldUp;
 			const float tiltDeg = std::acos(std::clamp(up.Dot(balanceUp), -1.0f, 1.0f)) * 57.2957795f;
 			if (tiltDeg > 55.0f && !(_tuning.rampRiding && airborneNow))
+			{
+				if (_tuning.debug)
+					LOG_INFO("bike: lost balance tilt=%.1f up=(%.2f,%.2f,%.2f) gN=(%.2f,%.2f,%.2f) contact=%d gap=%.3f vy=%.2f",
+						tiltDeg, up.x, up.y, up.z, groundNormal.x, groundNormal.y, groundNormal.z, contact ? 1 : 0, wheelGap, vel.y);
 				TriggerCrash("lost balance", hSpeed);
+			}
 		}
 
 		// Impact: most of the speed gone within ~0.3 s without braking (a kerb
@@ -1749,12 +1806,15 @@ namespace HexEngine
 			_speedWindowIdx = (_speedWindowIdx + 1) % kSpeedWindow;
 			// Ramp riding: climbing a ramp (or flying off one) sheds horizontal speed
 			// to gravity, not to a wall - no impact crash on steep ground or in the air.
-			const bool rampExempt = _tuning.rampRiding && (airborneNow || groundNormal.y < 0.9f || vel.y > 0.5f || _airborneTime > 0.0f);
+			// A face just ahead counts too (the wheels are still on the flat while
+			// the nose climbs it), and any tilt under the wheels: the transition
+			// that crashed a hop landing read 0.92.
+			const bool rampExempt = _tuning.rampRiding && (airborneNow || groundNormal.y < 0.96f || vel.y > 0.5f || _airborneTime > 0.0f || _rampAheadTimer > 0.0f);
 			if (_playerControlled && !_crashed && _remountGrace <= 0.0f && _input.brake < 0.01f && !_input.handbrake && !rampExempt &&
 				recentMax > _tuning.crashSpeed && hSpeed < recentMax * (1.0f - _tuning.crashSpeedLoss))
 			{
 				if (_tuning.debug)
-					LOG_INFO("bike: impact hs=%.2f max=%.2f vy=%.2f gap=%.3f hopGrace=%.2f", hSpeed, recentMax, vel.y, wheelGap, _hopAirGrace);
+					LOG_INFO("bike: impact hs=%.2f max=%.2f vy=%.2f gap=%.3f hopGrace=%.2f gN.y=%.2f air=%.2f", hSpeed, recentMax, vel.y, wheelGap, _hopAirGrace, groundNormal.y, _airborneTime);
 				TriggerCrash("impact", recentMax);
 			}
 		}

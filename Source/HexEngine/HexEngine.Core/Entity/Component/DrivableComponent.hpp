@@ -390,5 +390,9 @@ namespace HexEngine
 		// so hops and kerb drops in the street ride like a normal bike.
 		float _lastGroundNormalY = 1.0f;
 		bool _airFromRamp = false;
+		// Ramp riding: seconds since a rising face was seen just ahead at the
+		// wheel line. While set, the seam guard and the near-ground vertical
+		// damping stand down and a sudden speed loss isn't an impact crash.
+		float _rampAheadTimer = 0.0f;
 	};
 }
