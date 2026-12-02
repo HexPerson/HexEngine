@@ -118,8 +118,43 @@ namespace HexEngine
 		_pvs = new PVS;
 	}
 
+	namespace
+	{
+		// The upscaler's state is global: one Streamline DLSS output, one
+		// SceneRenderer render size. The camera that last switched an upscaler on
+		// owns it. Only the owner may hand it back (resize the renderer to native),
+		// and a main camera that wants an upscaler but doesn't own it re-applies
+		// its own. Leaving play-in-editor, the player camera (no longer main)
+		// switched DLSS off AFTER the editor camera had switched it on, so the
+		// renderer went back to native while the editor camera still rendered at
+		// the DLSS input size - DLSS broken until the setting was toggled.
+		Camera* s_upscalerOwner = nullptr;
+
+		// True while the SceneRenderer is sized to an upscaler's internal
+		// resolution. The owner can go away without switching off (leaving
+		// play-in-editor deletes the player camera, and a restore deserializes
+		// camera flags straight to false), which left the renderer at the DLSS
+		// input size (2227x1201) under the native editor view - a broken picture.
+		// The main camera hands it back to native when nobody wants an upscaler.
+		bool s_rendererUpscaled = false;
+
+		// The main camera of a non-utility scene: the only kind that takes the
+		// upscaler. Two of those (two open scenes) must not keep taking it from
+		// each other every frame, so a live one keeps ownership.
+		bool IsActiveMainCamera(Camera* cam)
+		{
+			if (cam == nullptr || cam->GetEntity() == nullptr)
+				return false;
+			Scene* scene = cam->GetEntity()->GetScene();
+			return scene != nullptr && scene->GetMainCamera() == cam &&
+				!HEX_HASFLAG(scene->GetFlags(), SceneFlags::Utility);
+		}
+	}
+
 	Camera::~Camera()
 	{
+		if (s_upscalerOwner == this)
+			s_upscalerOwner = nullptr;
 		ClearPoseOverride();
 		SAFE_DELETE(_pvs);
 		//SAFE_DELETE(_fullScreenRenderTarget);
@@ -159,6 +194,7 @@ namespace HexEngine
 
 		if (enable)
 		{
+			s_upscalerOwner = this;
 			// Check for DLSS support
 			if (auto streamline = g_pEnv->_streamlineProvider; streamline != nullptr && streamline->IsEnabled())
 			{
@@ -186,6 +222,7 @@ namespace HexEngine
 						SetPespectiveParameters(_fov, _dlssViewport.width / _dlssViewport.height, _screenNear, _screenFar);
 
 						g_pEnv->_sceneRenderer->Resize((int32_t)_dlssViewport.width, (int32_t)_dlssViewport.height);
+						s_rendererUpscaled = true;
 					}
 				}
 			}
@@ -193,8 +230,14 @@ namespace HexEngine
 		else
 		{
 			CreateRenderTarget((int32_t)_viewport.width, (int32_t)_viewport.height);
-			
-			g_pEnv->_sceneRenderer->Resize((int32_t)_viewport.width, (int32_t)_viewport.height);
+
+			// Only the owner hands the shared render size back to native.
+			if (s_upscalerOwner == this || s_upscalerOwner == nullptr)
+			{
+				g_pEnv->_sceneRenderer->Resize((int32_t)_viewport.width, (int32_t)_viewport.height);
+				s_upscalerOwner = nullptr;
+				s_rendererUpscaled = false;
+			}
 		}
 	}
 
@@ -210,6 +253,7 @@ namespace HexEngine
 		if (enable)
 		{
 			_dlssEnabled = false;
+			s_upscalerOwner = this;
 
 			uint32_t renderWidth = 0, renderHeight = 0;
 			auto* upscaler = g_pEnv->_upscalerProvider;
@@ -226,6 +270,7 @@ namespace HexEngine
 
 				SetPespectiveParameters(_fov, _dlssViewport.width / _dlssViewport.height, _screenNear, _screenFar);
 				g_pEnv->_sceneRenderer->Resize((int32_t)renderWidth, (int32_t)renderHeight);
+				s_rendererUpscaled = true;
 				return;
 			}
 
@@ -234,7 +279,13 @@ namespace HexEngine
 		}
 
 		CreateRenderTarget((int32_t)_viewport.width, (int32_t)_viewport.height);
-		g_pEnv->_sceneRenderer->Resize((int32_t)_viewport.width, (int32_t)_viewport.height);
+		// Only the owner hands the shared render size back to native.
+		if (s_upscalerOwner == this || s_upscalerOwner == nullptr)
+		{
+			g_pEnv->_sceneRenderer->Resize((int32_t)_viewport.width, (int32_t)_viewport.height);
+			s_upscalerOwner = nullptr;
+			s_rendererUpscaled = false;
+		}
 	}
 
 	bool Camera::IsFSREnabled() const
@@ -345,6 +396,25 @@ namespace HexEngine
 					_fsrEnabled = wantFsr;
 					_fsrValueChanged = true;
 				}
+			}
+			// Main camera with an upscaler that another camera took over (or whose
+			// owner was destroyed): re-apply ours.
+			else if (want != 0 && s_upscalerOwner != this && !IsActiveMainCamera(s_upscalerOwner))
+			{
+				if (wantDlss)
+					_dlssValueChanged = true;
+				else
+					_fsrValueChanged = true;
+			}
+			// Nobody wants an upscaler, but the renderer is still at an internal
+			// size whose owner went away without switching off: back to native.
+			else if (isMain && want == 0 && s_rendererUpscaled && !IsActiveMainCamera(s_upscalerOwner))
+			{
+				LOG_INFO("Upscaler owner gone: renderer back to native %dx%d", (int32_t)_viewport.width, (int32_t)_viewport.height);
+				SetPespectiveParameters(_fov, _viewport.width / _viewport.height, _screenNear, _screenFar);
+				g_pEnv->_sceneRenderer->Resize((int32_t)_viewport.width, (int32_t)_viewport.height);
+				s_upscalerOwner = nullptr;
+				s_rendererUpscaled = false;
 			}
 		}
 
@@ -883,6 +953,11 @@ namespace HexEngine
 		_fsrEnabled = false;
 		_dlssValueChanged = false;
 		_fsrValueChanged = false;
+		// The flags were dropped without switching off (play-stop restore), so
+		// let go of the upscaler: the main camera re-applies it or hands the
+		// renderer back to native on its next Update.
+		if (s_upscalerOwner == this)
+			s_upscalerOwner = nullptr;
 	}
 
 	void Camera::SetYawLimits(const math::Vector2& limit, bool set)
