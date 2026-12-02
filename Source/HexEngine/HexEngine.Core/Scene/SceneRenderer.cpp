@@ -7556,9 +7556,23 @@ namespace HexEngine
 			auto mesh = smc->GetMesh();
 			auto instance = mesh->GetInstance();
 			instance->Start();
-			instance->Render(
-				ent->GetWorldTM(), ent->GetWorldTMTranspose(), ent->GetWorldTMPrevTranspose(),
-				ent->GetWorldTMInvert(), math::Vector4(1, 1, 1, 1), math::Vector2(1, 1));
+			if (smc->IsBoundToBone())
+			{
+				// Bone-bound attachment (hair, beard, hat): its entity sits at the
+				// character's root; the bone pose is the component's offset matrix.
+				// Same composition as the main pass (Scene.cpp), or the outline
+				// draws these parts at the root.
+				const math::Matrix worldT = ent->GetWorldTMTranspose() * smc->GetOffsetMatrixTranspose();
+				const math::Matrix prevT = ent->GetWorldTMPrevTranspose() * smc->GetOffsetMatrixPrevTranspose();
+				instance->Render(worldT.Transpose(), worldT, prevT,
+					ent->GetWorldTMInvert(), math::Vector4(1, 1, 1, 1), math::Vector2(1, 1));
+			}
+			else
+			{
+				instance->Render(
+					ent->GetWorldTM(), ent->GetWorldTMTranspose(), ent->GetWorldTMPrevTranspose(),
+					ent->GetWorldTMInvert(), math::Vector4(1, 1, 1, 1), math::Vector2(1, 1));
+			}
 			instance->Finish();
 
 			// RenderMesh binds the mesh VB/IB + per-object cbuffer (correct world);
