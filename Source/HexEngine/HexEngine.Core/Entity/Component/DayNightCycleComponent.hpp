@@ -21,6 +21,8 @@ namespace HexEngine
 		virtual bool CreateWidget(ComponentWidget* widget) override;
 		float GetCurrentTimeHours() const { return _currentTimeHours; }
 		float GetHoursPerDay() const { return _hoursPerDay; }
+		float GetDayLengthSeconds() const { return _dayLengthSeconds; }
+		float GetNightLengthSeconds() const { return _nightLengthSeconds; }
 
 	private:
 		void AdvanceTime(float frameTime);
