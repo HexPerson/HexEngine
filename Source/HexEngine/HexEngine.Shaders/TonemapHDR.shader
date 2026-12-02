@@ -79,29 +79,34 @@
 		// and peak-nit targets, then convert nits -> scRGB at the end.
 		colour = max(colour, 0.0f);
 
-		// Mid-tones: route through the selected tonemap operator. All
-		// operators normalise their output to roughly [0, 1], which we then
-		// scale into [0, paperWhiteNits]. For ACES specifically this lands
-		// at ~0.866 * paperWhite for fully-saturated SDR-equivalent input;
-		// other operators have similar but distinct rolloffs.
+		// Tone curve: the selected operator over the FULL input range, exactly
+		// as the SDR path runs it, so the grade (contrast, saturation, LUT) and
+		// the shoulder look the same in SDR and HDR. This used to tonemap
+		// min(colour, 1): every channel above 1.0 clipped flat before the curve,
+		// so sunlit surfaces lost their colour and contrast and a bright midday
+		// read washed out, while a weak per-channel log term pushed the clipped
+		// values towards white in the headroom.
 		const int op = (int)g_tonemapOperator;
-		float3 baseRange = ApplyTonemap(min(colour, 1.0f), op);
+		float3 baseRange = saturate(ApplyTonemap(colour, op));
 		baseRange = ApplyColourLut(baseRange);
 		// Film grain on the perceptual [0,1] base range (before nit scaling),
 		// so its strength matches the SDR path; the nit multiply carries it up.
 		baseRange = ApplyGrain(baseRange, pixel);
+		baseRange = max(baseRange, 0.0f);
 
-		// Highlights: extend input values above 1.0 into the headroom between
-		// paper white and display peak. log2(1+x) is gentle (1 stop of input
-		// over 1.0 = 1 stop of headroom consumed); divided by 4 it takes
-		// ~16x over-white to consume the full headroom, which leaves room
-		// for very bright sources without clipping the display.
-		const float headroomNits = max(g_hdrPeakNits - g_hdrPaperWhiteNits, 0.0f);
-		const float3 highlightLog = log2(1.0f + max(colour - 1.0f, 0.0f));
-		const float3 highlightNits = saturate(highlightLog * 0.25f) * headroomNits;
+		// Highlights: lift the top of the tonemapped range into the headroom
+		// between paper white and display peak. Driven by luminance and applied
+		// as one scale to all three channels, so hue and saturation survive;
+		// below the knee the image is the SDR image at paper white, and a
+		// tonemapped white (luma 1) lands exactly on the display peak.
+		const float peakRatio = max(g_hdrPeakNits / max(g_hdrPaperWhiteNits, 1.0f), 1.0f);
+		const float luma = dot(baseRange, float3(0.2126f, 0.7152f, 0.0722f));
+		const float kKnee = 0.55f;
+		const float t = saturate((luma - kKnee) / (1.0f - kKnee));
+		const float expand = 1.0f + (peakRatio - 1.0f) * t * t;
 
-		// Compose absolute nits, then convert to scRGB (1.0 = 80 nits).
-		const float3 totalNits = baseRange * g_hdrPaperWhiteNits + highlightNits;
+		// Absolute nits, then scRGB (1.0 = 80 nits).
+		const float3 totalNits = min(baseRange * (g_hdrPaperWhiteNits * expand), g_hdrPeakNits);
 		return totalNits / 80.0f;
 	}
 
