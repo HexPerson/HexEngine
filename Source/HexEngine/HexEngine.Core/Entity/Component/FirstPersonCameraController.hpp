@@ -45,6 +45,16 @@ namespace HexEngine
 		// The moving platform (kinematic bus / train floor) the player is riding, or null.
 		Entity* GetCarrier() const;
 
+		// Swimming: chest under OPEN water (the scene's ocean - a tunnel or basement
+		// below sea level stays dry, Scene::GetViewDepthBelowWater) switches gravity
+		// off; the body floats with the eyes just above the surface, strokes are
+		// slower, Ctrl dives and Space surfaces. Swimming into a quay wall or a hull
+		// whose top is within reach climbs out onto it.
+		bool IsSwimming() const { return _swimming; }
+		// Climbing onto a ledge: out of the water, or from the ground with the jump
+		// key + forward at a waist-to-chest high ledge (a moored boat from a jetty).
+		bool IsClimbing() const { return _climbing; }
+
 		void AddInputFlag(MoveFlag flag);
 		void RemoveInputFlag(MoveFlag flag);
 
@@ -82,6 +92,11 @@ namespace HexEngine
 		void UpdateCarrierAfterMove(class IRigidBody* body, bool onGround, float frameTime);
 		void FollowCarrier(class IRigidBody* body);
 		void ClearCarrier(const char* reason);
+
+		// Looks for a climbable ledge straight ahead whose top lies between
+		// minTopY and maxTopY (world) with standing room on it; starts the climb.
+		bool TryStartClimb(const math::Vector3& foot, const math::Vector3& forward, float minTopY, float maxTopY);
+		float EyeHeight() const;
 
 	private:
 		float _movementSpeed = 4.0f;
@@ -136,5 +151,19 @@ namespace HexEngine
 		float         _defaultEyeHeight = 0.0f;
 		void FitEyeUnderCeiling();
 		void RestoreEyeHeight();
+
+		// --- Swimming / climbing (runtime) ---
+		float         _swimSpeed = 1.7f;          // m/s, x _swimSprintMultiplier with sprint
+		float         _swimSprintMultiplier = 1.6f;
+		float         _swimEyeAboveWater = 0.3f;  // where the float settles the eyes
+		bool          _swimming = false;
+		float         _swimTime = 0.0f;
+		math::Vector3 _swimVelocity;
+		bool          _climbing = false;
+		float         _climbTopY = 0.0f;
+		math::Vector3 _climbForward;
+		float         _climbForwardLeft = 0.0f;   // metres still to step in over the lip
+		float         _climbTimeLeft = 0.0f;      // give up if stuck
+		bool          _upWasDown = false;         // jump key last tick (edge for the land climb)
 	};
 }

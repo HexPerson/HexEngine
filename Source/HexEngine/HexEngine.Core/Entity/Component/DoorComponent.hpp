@@ -47,6 +47,9 @@ namespace HexEngine
 		void Close();
 		void Toggle();
 		bool IsDoorOpen() const { return _isOpen; }
+		// The other leaf of a double door (found at play start), or null. Opening
+		// or closing either leaf swings both.
+		DoorComponent* GetPartner() const;
 		// True while the leaf is still swinging (either way).
 		bool IsSwinging() const { return std::fabs(_t - (_isOpen ? 1.0f : 0.0f)) > 1e-4f; }
 
@@ -98,6 +101,31 @@ namespace HexEngine
 		bool FitColliderToLeaf();
 		void PlayDoorSound(const std::string& path, std::shared_ptr<SoundEffect>& master, float volume);
 
+		// Play start: checks the authored hinge against the leaf itself and fixes
+		// the RUNTIME hinge / angle (_effHinge / _effAngle; the authored fields
+		// are untouched):
+		//  - a double door (another leaf coplanar and edge to edge with this one)
+		//    hinges on its OUTER edge and is linked to its partner;
+		//  - a single door hinges on the edge opposite its handle (vertices that
+		//    stand proud of the slab at handle height);
+		//  - a hinge authored in the middle of the leaf snaps to the nearest edge;
+		//  - the leaf opens toward the side with a ceiling over it (indoors), and
+		//    both leaves of a pair always swing the same way.
+		// Moving the hinge to the other edge keeps the side the door opens to.
+		// Returns false while the mesh isn't loaded yet (retry next tick).
+		struct HingePlan
+		{
+			math::Vector3 hinge;          // local
+			float         angle = 0.0f;
+			math::Vector3 openDir;        // world: the side the free edge swings toward
+			math::Vector3 centre;         // world leaf centre
+			DoorComponent* partner = nullptr;
+			const char*   why = "";
+			bool          applicable = false;   // false: not a door leaf, leave as authored
+		};
+		bool PlanHinge(HingePlan& out);
+		bool CheckHinge();
+
 	private:
 		// --- Config (serialised + editor-exposed) ---
 		float         _openAngle   = 90.0f;  // swing angle, degrees (sign = swing direction)
@@ -116,6 +144,16 @@ namespace HexEngine
 		math::Vector3    _closedPosition;         // authored (closed) local position to swing from
 		math::Quaternion _closedRotation;         // authored (closed) local rotation to swing from
 		math::Quaternion _openRotation;           // fully-open local rotation (slerp endpoint)
+
+		// Hinge auto-fix + double-door pairing (see PlanHinge). _autoHinge is
+		// authored (per-door opt-out); the rest is play-only.
+		bool             _autoHinge      = true;
+		bool             _hingeChecked   = false;
+		float            _hingeCheckTime = 0.0f;
+		math::Vector3    _effHinge;               // runtime hinge (authored or corrected)
+		float            _effAngle       = 90.0f; // runtime open angle
+		std::string      _partnerName;            // double-door partner entity
+		bool             _quiet          = false; // swung by its partner: one sound per pair
 
 		// While the door is mid-swing it's pulled out of GI so its per-frame motion
 		// doesn't thrash the voxel clipmap; restored to its authored GI state once

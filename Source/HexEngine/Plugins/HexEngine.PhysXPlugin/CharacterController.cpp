@@ -137,10 +137,32 @@ HexEngine::IRigidBody* CharacterController::GetGroundBody() const
 	auto* scene = g_pPhysx->GetScene();
 	scene->lockRead();
 	const bool found = scene->raycast(origin, physx::PxVec3(0.0f, -1.0f, 0.0f), 0.6f, hit, physx::PxHitFlag::eDEFAULT, filterData, &filter);
+	if (found && hit.hasBlock && hit.block.actor != nullptr)
+	{
+		scene->unlockRead();
+		return static_cast<RigidBodyPhysX*>(hit.block.actor->userData);
+	}
+
+	// The capsule's rounded bottom can rest on an edge, step or rail while the
+	// ray from its centre falls into a gap: grounded, but "nothing underfoot".
+	// On a boat's uneven deck that dropped the ride every other tick and the
+	// boat slid out from under the player (2026-12-03). Sweep a sphere about
+	// the capsule's width down instead, and accept only a floor-like hit at
+	// foot level - not the side of a hull moored next to the quay you stand on.
+	float radius = 0.3f;
+	if (_controller->getType() == physx::PxControllerShapeType::eCAPSULE)
+		radius = static_cast<physx::PxCapsuleController*>(_controller)->getRadius();
+	const float sweepRadius = radius * 0.9f;
+	const physx::PxVec3 sweepFrom((float)foot.x, (float)foot.y + sweepRadius + 0.1f, (float)foot.z);
+	physx::PxSweepBuffer sweep;
+	const bool swept = scene->sweep(physx::PxSphereGeometry(sweepRadius), physx::PxTransform(sweepFrom), physx::PxVec3(0.0f, -1.0f, 0.0f), 0.45f,
+		sweep, physx::PxHitFlag::eDEFAULT, filterData, &filter);
 	scene->unlockRead();
-	if (!found || !hit.hasBlock || hit.block.actor == nullptr)
+	if (!swept || !sweep.hasBlock || sweep.block.actor == nullptr || sweep.block.hadInitialOverlap())
 		return nullptr;
-	return static_cast<RigidBodyPhysX*>(hit.block.actor->userData);
+	if (sweep.block.normal.y < 0.5f || sweep.block.position.y < (float)foot.y - 0.35f || sweep.block.position.y > (float)foot.y + 0.3f)
+		return nullptr;
+	return static_cast<RigidBodyPhysX*>(sweep.block.actor->userData);
 }
 
 void CharacterController::UpdatePosePosition(const math::Vector3& position)

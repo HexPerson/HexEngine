@@ -82,6 +82,12 @@ namespace HexEngine
 		// lost getting back on is the penalty.
 		float hopSpeed = 3.2f;          // upward speed the hop kick reaches (m/s) - ~0.5 m of lift
 		float hopCooldown = 0.6f;       // seconds between hops
+		// Charged hop (the game turns it on with SetChargedHop - the skate park):
+		// hold the hop key to charge, release to hop at hopSpeed x chargedHopMin
+		// (a tap) up to x chargedHopMax (held chargedHopSeconds or longer).
+		float chargedHopMin = 0.75f;
+		float chargedHopMax = 1.8f;
+		float chargedHopSeconds = 0.8f;
 		float crashSpeed = 4.0f;        // min speed (m/s) before an impact can throw the rider
 		float crashSpeedLoss = 0.6f;    // fraction of that speed lost within ~0.15 s = crash
 		// Kerb climbing: a low ledge in front of the chassis up to this high (m) is
@@ -95,7 +101,7 @@ namespace HexEngine
 		// the velocity (it turns itself round at the top of a quarter pipe) and
 		// steering spins the bike at airSpinRate. Bikes only.
 		bool  rampRiding = false;
-		float airSpinRate = 300.0f;     // deg/s yaw while airborne with full steer
+		float airSpinRate = 420.0f;     // deg/s yaw while airborne with full steer (a full charged hop fits a 360)
 		float crashRemountDelay = 2.5f; // seconds before a crashed bike can be remounted
 
 		// Mounted first-person camera. cameraOffset is the rider's eye in the
@@ -177,7 +183,14 @@ namespace HexEngine
 		void SetSteerRight(bool v) { _kRight = v; }
 		void SetHandbrake(bool v) { _kHandbrake = v; }
 		// Hop is edge-triggered: a press requests one hop (taken if grounded).
-		void SetHop(bool v) { if (v && !_kHop) _hopRequested = true; _kHop = v; }
+		// In charged mode the press starts charging and the RELEASE hops.
+		void SetHop(bool v);
+		// Charged hop on/off (runtime only, never saved). Turning it off drops a
+		// charge in progress.
+		void SetChargedHop(bool on);
+		bool IsChargedHop() const { return _chargedHop; }
+		// 0..1 while the hop key is held in charged mode, else 0 (HUD meter).
+		float GetHopCharge() const;
 
 		// Crash state. ConsumeCrash() returns true ONCE per crash so game code can
 		// show feedback; IsCrashed() stays true until the bike is remounted.
@@ -298,6 +311,10 @@ namespace HexEngine
 		// --- hop / crash runtime state (not serialized) ---
 		bool  _kHop = false;
 		bool  _hopRequested = false;
+		bool  _chargedHop = false;       // SetChargedHop: hold to charge, release to hop
+		bool  _hopCharging = false;
+		float _hopChargeTime = 0.0f;
+		float _hopScale = 1.0f;         // x hopSpeed for the requested hop
 		float _hopKickLeft = 0.0f;       // seconds of upward kick still to apply
 		float _hopCooldownLeft = 0.0f;
 		float _hopAirGrace = 0.0f;       // after a hop: no vertical damping / downforce
@@ -394,5 +411,8 @@ namespace HexEngine
 		// wheel line. While set, the seam guard and the near-ground vertical
 		// damping stand down and a sudden speed loss isn't an impact crash.
 		float _rampAheadTimer = 0.0f;
+		// Steer = spin also for a charged hop (the skate park's jump button), not
+		// only ramp air: the nose-follow stays ramp-only (a hop lands flat).
+		bool _airSpinAllowed = false;
 	};
 }

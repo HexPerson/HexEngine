@@ -892,8 +892,12 @@ void AssimpModelImporter::ProcessAnimations(std::shared_ptr<HexEngine::Model>& m
 
 	auto animData = std::make_shared<HexEngine::AnimationData>();
 
+	// Despite the name this is NOT inverted: it is the scene root's transform,
+	// applied once on top of the channel tree (git * global * BoneOffset). The
+	// bone offsets live in the file's own space, so this maps the skin into
+	// engine space. ProcessNode gives the root channel an identity bind
+	// transform so the root isn't applied a second time.
 	animData->_globalInverseTransform = math::Matrix(&scene->mRootNode->mTransformation.a1);
-	//model->_animData->_globalInverseTransform = model->_animData->_globalInverseTransform.Invert(); // do we need this?
 
 	// All per-animation channel copying lives in AppendAnimationsFromScene
 	// so the sibling-FBX merge path can reuse exactly the same conversion.
@@ -1233,8 +1237,17 @@ void AssimpModelImporter::ProcessNode(std::shared_ptr<HexEngine::Model>& model, 
 				{
 					didFind = true;
 
-					chan.nodeTransform = math::Matrix(&node->mTransformation.a1);
-					//chan.transform = chan.transform.Invert();
+					// The scene root's transform (Assimp's axis / unit conversion, e.g.
+					// a 90 deg X rotation for a Z-up FBX) is already carried by
+					// _globalInverseTransform, which the evaluator applies ONCE on
+					// top of the channel tree (FinalTransformation = git * global *
+					// BoneOffset). Keeping it on the root channel too applied it
+					// twice - a Z-up skinned FBX rendered rotated 180 deg (upside
+					// down). Y-up content (Mixamo, Synty) has an identity root, so
+					// this changes nothing for it.
+					chan.nodeTransform = node == scene->mRootNode
+						? math::Matrix::Identity
+						: math::Matrix(&node->mTransformation.a1);
 
 					if (parentAnims[animIdx] != nullptr)
 					{

@@ -226,16 +226,16 @@ namespace HexEngine
 		if (!_interactableName.empty())
 		{
 			std::wstring name = ToWide(_interactableName);
-			renderer->PrintText(font, (uint8_t)Style::FontSize::Large, cx, cy, GetHighlightColour(),
-								FontAlign::CentreLR | FontAlign::CentreUD, name);
+			renderer->PrintText(font, (uint8_t)Style::FontSize::VeryLarge, cx, cy, GetHighlightColour(),
+								FontAlign::CentreLR | FontAlign::CentreUD, name, TextEffectSettings::Outline(math::Color(0,0,0,1), 2.0f));
 		}
 
 		if (!_prompt.empty())
 		{
 			std::wstring prompt = ToWide(_prompt);
-			renderer->PrintText(font, (uint8_t)Style::FontSize::Regular, cx, cy + 24,
+			renderer->PrintText(font, (uint8_t)Style::FontSize::Large, cx, cy + 24,
 				math::Color(0.85f, 0.85f, 0.85f, 1.0f),
-				FontAlign::CentreLR | FontAlign::CentreUD, prompt);
+								FontAlign::CentreLR | FontAlign::CentreUD, prompt, TextEffectSettings::Outline(math::Color(0, 0, 0, 1), 2.0f));
 		}
 	}
 

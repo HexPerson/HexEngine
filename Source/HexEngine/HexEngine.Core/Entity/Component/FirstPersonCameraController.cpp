@@ -21,6 +21,8 @@
 #include "../../GUI/Elements/AssetSearch.hpp"
 #include "../../Graphics/ITexture2D.hpp"
 #include "../../Environment/LogFile.hpp"
+#include "../../Scene/Scene.hpp"
+#include "TerrainCutout.hpp"
 #include <cfloat>
 #include <cmath>
 #include <dxgiformat.h>
@@ -236,6 +238,111 @@ namespace HexEngine
 		if ((_flags & MoveFlag::MoveLeft) != 0)
 			planarVelocity -= planarRight * _strafeMovementSpeed;
 
+		// --- Climbing onto a ledge (out of the water / onto a boat) ---
+		const bool upHeld = (_flags & MoveFlag::MoveUp) != 0;
+		const bool upPressed = upHeld && !_upWasDown;
+		_upWasDown = upHeld;
+		const bool forwardHeld = (_flags & MoveFlag::MoveForwards) != 0;
+		if (_climbing)
+		{
+			// Up the face until the feet clear the lip, then step in over it.
+			const math::Vector3 foot = bodyController->GetPhysicsPosition();
+			math::Vector3 d;
+			if (foot.y < _climbTopY + 0.06f)
+				d = math::Vector3::Up * (3.0f * frameTime) + _climbForward * (0.25f * frameTime);
+			else
+			{
+				const float step = 2.0f * frameTime;
+				d = _climbForward * step - math::Vector3::Up * (1.0f * frameTime);
+				_climbForwardLeft -= step;
+			}
+			_climbTimeLeft -= frameTime;
+			bodyController->Move(d, 0.0f, frameTime);
+			if (_climbForwardLeft <= 0.0f || _climbTimeLeft <= 0.0f)
+			{
+				_climbing = false;
+				_swimming = false;
+				_verticalVelocity = 0.0f;
+			}
+			UpdateCarrierAfterMove(bodyController, bodyController->IsOnGround(), frameTime);
+			return;
+		}
+
+		// --- Swimming ---
+		Scene* scene = GetEntity()->GetScene();
+		if (scene != nullptr && scene->HasOcean())
+		{
+			const math::Vector3 foot = bodyController->GetPhysicsPosition();
+			if (!_swimming)
+			{
+				// In: chest under open water. Below sea level under a roof (a subway,
+				// a basement) or inside a terrain cutout (the water is cut away there,
+				// a sunken bowl or trench) is dry - GetViewDepthBelowWater checks both.
+				const math::Vector3 chest = foot + math::Vector3::Up * 1.2f;
+				if (scene->GetViewDepthBelowWater(chest) > 0.0f)
+				{
+					_swimming = true;
+					_swimTime = 0.0f;
+					_swimVelocity = math::Vector3(planarVelocity.x, 0.0f, planarVelocity.z) * 0.5f;
+					_verticalVelocity = 0.0f;
+					ClearCarrier("into the water");
+				}
+			}
+			// Out: wading up a slope until the water is below the hips. Plain
+			// depth here, so swimming under a pier or a moored hull carries on.
+			else if (scene->GetDepthBelowWater(foot + math::Vector3::Up * 1.0f) <= 0.0f)
+			{
+				_swimming = false;
+				_verticalVelocity = 0.0f;
+			}
+		}
+		else
+			_swimming = false;
+
+		if (_swimming)
+		{
+			_swimTime += frameTime;
+			const math::Vector3 foot = bodyController->GetPhysicsPosition();
+			const float water = scene->GetWaterHeight(foot.x, foot.z);
+
+			// Out over a quay wall / onto a hull: swim into it.
+			if (forwardHeld && TryStartClimb(foot, planarForward, water - 0.4f, water + 1.9f))
+				return;
+
+			// Strokes: slower than walking, eased in and out (water drags).
+			const bool sprint = (_flags & MoveFlag::MoveSprint) != 0;
+			const float speed = _swimSpeed * (sprint ? _swimSprintMultiplier : 1.0f);
+			math::Vector3 target = planarVelocity;
+			const float len = target.Length();
+			if (len > 0.01f)
+				target *= speed * std::min(1.0f, len / std::max(_movementSpeed, 0.1f)) / len;
+			_swimVelocity += (target - _swimVelocity) * std::min(1.0f, frameTime * 2.5f);
+
+			// Float with the eyes just above the surface (a slow bob); Ctrl dives,
+			// Space comes back up.
+			const float floatFoot = water + _swimEyeAboveWater - EyeHeight() + 0.05f * std::sin(_swimTime * 1.8f);
+			float vy;
+			if ((_flags & MoveFlag::MoveDown) != 0)
+				vy = -1.6f;
+			else if (upHeld && foot.y < floatFoot - 0.1f)
+				vy = 2.0f;
+			else
+				vy = std::clamp((floatFoot - foot.y) * 2.0f, -1.0f, 1.4f);
+
+			bodyController->Move((_swimVelocity + math::Vector3::Up * vy) * frameTime, 0.0f, frameTime);
+			_distanceSinceStep = std::max(0.1f, _strideLength);   // no footsteps in the water
+			return;
+		}
+
+		// On land: jump + forward at a waist-to-chest high ledge climbs onto it
+		// (lower ones are just stepped / jumped onto).
+		if (upPressed && forwardHeld && bodyController->IsOnGround())
+		{
+			const math::Vector3 foot = bodyController->GetPhysicsPosition();
+			if (TryStartClimb(foot, planarForward, foot.y + 0.6f, foot.y + 1.6f))
+				return;
+		}
+
 		// Ground stick: when grounded, bias the vertical velocity slightly DOWN
 		// rather than zeroing it. A zero-vertical Move produces no DOWN collision,
 		// so PhysX reports not-grounded the next tick - IsOnGround then flickers
@@ -316,6 +423,53 @@ namespace HexEngine
 		// carrier's right axis - the same sense as Camera yaw.
 		math::Vector3 right(worldTM._11, worldTM._12, worldTM._13);
 		return std::atan2(-right.z, right.x);
+	}
+
+	float FirstPersonCameraController::EyeHeight() const
+	{
+		auto* camera = GetEntity()->GetComponent<Camera>();
+		return camera != nullptr ? camera->GetViewOffset().y : 1.67f;
+	}
+
+	bool FirstPersonCameraController::TryStartClimb(const math::Vector3& foot, const math::Vector3& forward, float minTopY, float maxTopY)
+	{
+		const LayerMask solid = LAYERMASK(Layer::StaticGeometry) | LAYERMASK(Layer::DynamicGeometry);
+		const std::vector<Entity*> self = { GetEntity() };
+		// A face right in front, at chest height (or just under the lip).
+		const float faceY = std::clamp(maxTopY - 0.35f, foot.y + 0.3f, foot.y + 1.3f);
+		RayHit wall;
+		if (!PhysUtils::RayCast(math::Ray(math::Vector3(foot.x, faceY, foot.z), forward), 0.85f, solid, &wall, self))
+			return false;
+		if (std::fabs(wall.normal.y) > 0.6f)
+			return false;   // a slope or step: walk / swim up it
+		// Its top: down from above, a little in from the face.
+		const math::Vector3 in = wall.position + forward * 0.4f;
+		RayHit top;
+		const float startY = maxTopY + 0.4f;
+		if (!PhysUtils::RayCast(math::Ray(math::Vector3(in.x, startY, in.z), math::Vector3(0.0f, -1.0f, 0.0f)), startY - minTopY + 0.1f, solid, &top, self))
+			return false;
+		if (top.normal.y < 0.7f || top.position.y < minTopY || top.position.y > maxTopY || top.distance < 0.05f)
+			return false;
+		// Deep enough to stand on (a quay, a deck, a wall top) - not a fence or
+		// railing top: the same surface ~0.35 m further in.
+		RayHit deeper;
+		const math::Vector3 in2 = in + forward * 0.35f;
+		if (!PhysUtils::RayCast(math::Ray(math::Vector3(in2.x, startY, in2.z), math::Vector3(0.0f, -1.0f, 0.0f)), startY - minTopY + 0.1f, solid, &deeper, self) ||
+			std::fabs(deeper.position.y - top.position.y) > 0.2f || deeper.normal.y < 0.7f)
+			return false;
+		// Room to stand on it.
+		RayHit head;
+		if (PhysUtils::RayCast(math::Ray(top.position + math::Vector3(0.0f, 0.05f, 0.0f), math::Vector3::Up), 1.6f, solid, &head, self))
+			return false;
+		_climbing = true;
+		_climbTopY = top.position.y;
+		_climbForward = forward;
+		_climbForwardLeft = 0.55f;
+		_climbTimeLeft = 2.5f;
+		_verticalVelocity = 0.0f;
+		LOG_DEBUG("FirstPersonCameraController: climbing onto '%s' (top %.2f, foot %.2f)",
+			top.entity != nullptr ? top.entity->GetName().c_str() : "?", top.position.y, foot.y);
+		return true;
 	}
 
 	Entity* FirstPersonCameraController::GetCarrier() const

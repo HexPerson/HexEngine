@@ -78,6 +78,48 @@ namespace HexEngine
 		if (c && pressed) c->RequestDismount();
 	}
 
+	void DrivableComponent::SetHop(bool v)
+	{
+		if (!_chargedHop)
+		{
+			if (v && !_kHop)
+			{
+				_hopRequested = true;
+				_hopScale = 1.0f;
+			}
+		}
+		else if (v && !_kHop)
+		{
+			_hopCharging = true;
+			_hopChargeTime = 0.0f;
+		}
+		else if (!v && _kHop && _hopCharging)
+		{
+			// Release: hop with what was charged (taken if grounded, like a press).
+			const float c = GetHopCharge();
+			_hopCharging = false;
+			_hopRequested = true;
+			_hopScale = _tuning.chargedHopMin + (_tuning.chargedHopMax - _tuning.chargedHopMin) * c;
+		}
+		_kHop = v;
+	}
+
+	void DrivableComponent::SetChargedHop(bool on)
+	{
+		if (_chargedHop == on)
+			return;
+		_chargedHop = on;
+		_hopCharging = false;
+		_hopChargeTime = 0.0f;
+	}
+
+	float DrivableComponent::GetHopCharge() const
+	{
+		if (!_hopCharging)
+			return 0.0f;
+		return std::clamp(_hopChargeTime / std::max(_tuning.chargedHopSeconds, 0.05f), 0.0f, 1.0f);
+	}
+
 	// Console: possess the first DrivableComponent in the current scene (and
 	// release any others), so a placed bike becomes drivable with WASD/arrows
 	// without hijacking the editor camera until you ask. V2's enter/exit flow
@@ -222,6 +264,7 @@ namespace HexEngine
 			_crashTopple = 0.0f;
 			_hopRequested = false;
 			_hopKickLeft = 0.0f;
+			_hopCharging = false;
 			std::fill(std::begin(_speedWindow), std::end(_speedWindow), 0.0f);
 			RightForMount();
 			CreateBinds();
@@ -233,6 +276,7 @@ namespace HexEngine
 			RemoveBinds();
 			_kThrottle = _kBrake = _kLeft = _kRight = _kHandbrake = _kHop = false;
 			_hopRequested = false;
+			_hopCharging = false;
 			_input = DriveInput{};   // riderless: don't keep driving on the last input
 			DismountCamera();
 			StopVehicleAudio();
@@ -890,6 +934,9 @@ namespace HexEngine
 		file->Serialize(t, "debug", _tuning.debug);
 		file->Serialize(t, "hopSpeed", _tuning.hopSpeed);
 		file->Serialize(t, "hopCooldown", _tuning.hopCooldown);
+		file->Serialize(t, "chargedHopMin", _tuning.chargedHopMin);
+		file->Serialize(t, "chargedHopMax", _tuning.chargedHopMax);
+		file->Serialize(t, "chargedHopSeconds", _tuning.chargedHopSeconds);
 		file->Serialize(t, "crashSpeed", _tuning.crashSpeed);
 		file->Serialize(t, "crashSpeedLoss", _tuning.crashSpeedLoss);
 		file->Serialize(t, "stepHeight", _tuning.stepHeight);
@@ -983,6 +1030,9 @@ namespace HexEngine
 			file->Deserialize(t, "debug", _tuning.debug);
 			file->Deserialize(t, "hopSpeed", _tuning.hopSpeed);
 			file->Deserialize(t, "hopCooldown", _tuning.hopCooldown);
+			file->Deserialize(t, "chargedHopMin", _tuning.chargedHopMin);
+			file->Deserialize(t, "chargedHopMax", _tuning.chargedHopMax);
+			file->Deserialize(t, "chargedHopSeconds", _tuning.chargedHopSeconds);
 			file->Deserialize(t, "crashSpeed", _tuning.crashSpeed);
 			file->Deserialize(t, "crashSpeedLoss", _tuning.crashSpeedLoss);
 			file->Deserialize(t, "stepHeight", _tuning.stepHeight);
@@ -1093,6 +1143,9 @@ namespace HexEngine
 
 		addF(L"Hop speed (m/s up)", &_tuning.hopSpeed, 0.0f, 8.0f, 0.1f);
 		addF(L"Hop cooldown (s)", &_tuning.hopCooldown, 0.0f, 3.0f, 0.05f);
+		addF(L"Charged hop: tap (x hop)", &_tuning.chargedHopMin, 0.1f, 2.0f, 0.05f);
+		addF(L"Charged hop: full (x hop)", &_tuning.chargedHopMax, 0.5f, 4.0f, 0.05f);
+		addF(L"Charged hop: charge time (s)", &_tuning.chargedHopSeconds, 0.1f, 3.0f, 0.05f);
 		addF(L"Crash min speed (m/s)", &_tuning.crashSpeed, 0.5f, 30.0f, 0.25f);
 		addF(L"Crash speed loss (0-1)", &_tuning.crashSpeedLoss, 0.1f, 1.0f, 0.05f);
 		addF(L"Kerb step height (m, 0 = off)", &_tuning.stepHeight, 0.0f, 0.6f, 0.01f);
@@ -1252,6 +1305,8 @@ namespace HexEngine
 		if (_crashed)
 			_crashTimer -= dt;
 		_hopCooldownLeft = std::max(0.0f, _hopCooldownLeft - dt);
+		if (_hopCharging)
+			_hopChargeTime += dt;
 		_remountGrace = std::max(0.0f, _remountGrace - dt);
 		_hopAirGrace = std::max(0.0f, _hopAirGrace - dt);
 
@@ -1321,6 +1376,7 @@ namespace HexEngine
 		{
 			_kThrottle = _kBrake = _kLeft = _kRight = _kHandbrake = _kHop = false;
 			_hopRequested = false;
+			_hopCharging = false;
 			_input = DriveInput{};
 		}
 
@@ -1571,7 +1627,7 @@ namespace HexEngine
 			// Compensate the scene's ACTUAL gravity, never an assumed 9.81.
 			constexpr float kHopKick = 0.06f;
 			const float g = std::fabs(g_pEnv->_physicsSystem->GetGravity().y);
-			_body->ApplyForceToCenterOfMass(worldUp * ((_tuning.hopSpeed / kHopKick + g) * mass));
+			_body->ApplyForceToCenterOfMass(worldUp * ((_tuning.hopSpeed * _hopScale / kHopKick + g) * mass));
 			_hopKickLeft -= dt;
 		}
 
@@ -1734,6 +1790,8 @@ namespace HexEngine
 				// ramp air: the skate-park air behaviour (nose follows the flight
 				// path, steer = spin) stays off for them.
 				_airFromRamp = _lastGroundNormalY < 0.94f;
+				// The skate park's charged hop is a trick jump too: steer spins it.
+				_airSpinAllowed = _airFromRamp || (_chargedHop && _hopAirGrace > 0.0f);
 			}
 			_airPeakY = std::max(_airPeakY, pos.y);
 			_airborneTime += dt;
@@ -1771,11 +1829,13 @@ namespace HexEngine
 			_airborneTime = 0.0f;
 			_airSpinDegrees = 0.0f;
 			_airFromRamp = false;
+			_airSpinAllowed = false;
 			if (contact)
 				_lastGroundNormalY = groundNormal.y;
 		}
 		// Skate-park air control only for a real ramp launch on a ramp-riding bike.
 		const bool rampAir = _tuning.rampRiding && airborneNow && _airFromRamp;
+		const bool spinAir = _tuning.rampRiding && airborneNow && _airSpinAllowed;
 
 		// Lost balance: the bike rearing up against a kerb face or going over
 		// sideways (well past the ~24 deg max lean) - the rider can't stay on.
@@ -1896,7 +1956,7 @@ namespace HexEngine
 					// A bike can't yaw at 6 rad/s (~340 deg/s): a jump that big is a
 					// teleport/respawn, not motion - skip this step rather than
 					// "correcting" it with a huge torque kick.
-					rateValid = std::fabs(measuredYawRate) < (rampAir ? 10.0f : 6.0f);
+					rateValid = std::fabs(measuredYawRate) < (spinAir ? 12.0f : 6.0f);
 					if (rateValid && airborneNow)
 						_airSpinDegrees += measuredYawRate * dt * 57.2957795f;
 				}
@@ -1909,13 +1969,17 @@ namespace HexEngine
 				constexpr float kDegToRad = 0.0174532925f;
 				const float steerDir = (_forwardSpeed >= -0.3f) ? 1.0f : -1.0f;
 				const float speedAbs = std::fabs(_forwardSpeed);
-				const float rateFromRadius = speedAbs / std::max(_tuning.minTurnRadius, 0.1f);
-				float rateMag = std::clamp(rateFromRadius, _tuning.standYawRate * kDegToRad, _tuning.maxYawRate * kDegToRad);
-				if (rampAir && _airborneTime > 0.1f)
+				// Skate park (charged hop on): a nimbler bike - tighter turns and a
+				// faster full-lock rate, so lines between ramps can be picked quickly.
+				const float parkTurn = _chargedHop ? 1.8f : 1.0f;
+				const float rateFromRadius = speedAbs / std::max(_tuning.minTurnRadius / parkTurn, 0.1f);
+				float rateMag = std::clamp(rateFromRadius, _tuning.standYawRate * parkTurn * kDegToRad, _tuning.maxYawRate * parkTurn * kDegToRad);
+				if (spinAir && _airborneTime > 0.05f)
 				{
-					// Spins (180 / 360) off a ramp, eased in over ~0.2 s so a steer
-					// held through the lip doesn't whip the bike round on take-off.
-					const float spinIn = std::clamp((_airborneTime - 0.1f) / 0.2f, 0.0f, 1.0f);
+					// Spins (180 / 360) off a ramp or a charged hop, eased in over
+					// ~0.12 s so a steer held through the lip doesn't whip the bike
+					// round on take-off (was 0.1 s + 0.2 s: too late for short airs).
+					const float spinIn = std::clamp((_airborneTime - 0.05f) / 0.12f, 0.0f, 1.0f);
 					rateMag = std::lerp(rateMag, _tuning.airSpinRate * kDegToRad, spinIn);
 				}
 				const float targetYawRate = _input.steer * steerDir * _tuning.forwardSign * rateMag;
