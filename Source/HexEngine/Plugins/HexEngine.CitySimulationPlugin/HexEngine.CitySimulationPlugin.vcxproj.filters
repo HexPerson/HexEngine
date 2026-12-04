@@ -83,6 +83,12 @@
     <ClInclude Include="PathMoverComponent.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="DepartureBoardComponent.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LiftComponent.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="SeatComponent.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -176,6 +182,12 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="PathMoverComponent.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="DepartureBoardComponent.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="LiftComponent.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SeatComponent.cpp">

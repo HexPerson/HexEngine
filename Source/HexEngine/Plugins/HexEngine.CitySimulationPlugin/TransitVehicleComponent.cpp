@@ -1,4 +1,5 @@
 #include "TransitVehicleComponent.hpp"
+#include <limits>
 #include "TransitLineComponent.hpp"
 #include "TransitStopComponent.hpp"
 #include "TrafficVehicleComponent.hpp"
@@ -646,10 +647,36 @@ void TransitVehicleComponent::AlightAgent(RoutineAgentComponent* agent)
 	if (_passengers.size() != before)
 	{
 		SetRiderCollision(agent->GetEntity(), true);
-		agent->GetEntity()->ForcePosition(GetDoorExitWorld(agent->GetEntity()->GetWorldTM().Translation()));
+		// Not at a stop (gave up on the ride, plans changed): the door of a train
+		// on the viaduct was 6 m up on the track deck - riders were left walking
+		// along the metro track in mid-air (Resident_Connor_Price, industrial).
+		agent->GetEntity()->ForcePosition(OffVehicleExit(agent->GetEntity()->GetWorldTM().Translation(), name));
 	}
 	agent->SetTransitVehicleName(std::string());
 	agent->SetTransitPhase(RoutineAgentComponent::TransitPhase::Alighted);
+}
+
+math::Vector3 TransitVehicleComponent::OffVehicleExit(const math::Vector3& from, const std::string& agentName) const
+{
+	const math::Vector3 door = GetDoorExitWorld(from);
+	auto* line = GetLine();
+	if (line == nullptr || line->GetMode() != TransitLineComponent::Mode::Train)
+		return door;
+	TransitStopComponent* best = nullptr;
+	float bestD2 = std::numeric_limits<float>::max();
+	for (int32_t i = 0; i < line->GetStopCount(); ++i)
+	{
+		auto* stop = line->GetStop(i);
+		if (stop == nullptr)
+			continue;
+		const float d2 = math::Vector3::DistanceSquared(stop->GetWaitCentre(), door);
+		if (d2 < bestD2)
+		{
+			bestD2 = d2;
+			best = stop;
+		}
+	}
+	return best != nullptr ? best->GetWaitSpot(HashName(agentName)) : door;
 }
 
 math::Vector3 TransitVehicleComponent::GetDoorExitWorld(const math::Vector3& from) const

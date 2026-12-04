@@ -61,6 +61,7 @@ public:
 	const std::string& GetLineEntityName() const { return _lineEntityName; }
 	State GetState() const { return _state; }
 	bool IsDwelling() const { return _state == State::Dwelling; }
+	float GetStateTime() const { return _stateTime; }	// seconds in the current state (dwell elapsed while Dwelling)
 	float GetDoorOpenAmount() const { return _doorOpen; }
 	int32_t GetOpenSide() const { return _openSide; }
 	// The stop it is at (dwelling) or last left, and the one it is heading to.
@@ -87,6 +88,10 @@ public:
 
 private:
 	TransitLineComponent* GetLine() const;
+	// Where a rider who leaves BETWEEN stops is put: the door for a bus (it opens
+	// onto the street); for a train (on a viaduct / in a tunnel) the waiting area
+	// of the line's nearest stop, which is on the street.
+	math::Vector3 OffVehicleExit(const math::Vector3& from, const std::string& agentName) const;
 	void EnsureBodies();
 	void DestroyBodies();
 	void CollectDoorMeshes();

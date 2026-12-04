@@ -258,6 +258,7 @@ void CityRoutineSystemComponent::Serialize(json& data, HexEngine::JsonFile* file
 	file->Serialize(data, "_sitDownClipName", _sitDownClipName);
 	file->Serialize(data, "_sitIdleClipName", _sitIdleClipName);
 	file->Serialize(data, "_standUpClipName", _standUpClipName);
+	file->Serialize(data, "_driveClipName", _driveClipName);
 	file->Serialize(data, "_workStations", _workStations);
 	file->Serialize(data, "_stationStaffMinSeconds", _stationStaffMinSeconds);
 	file->Serialize(data, "_stationStaffMaxSeconds", _stationStaffMaxSeconds);
@@ -322,6 +323,7 @@ void CityRoutineSystemComponent::Deserialize(json& data, HexEngine::JsonFile* fi
 	file->Deserialize(data, "_sitDownClipName", _sitDownClipName);
 	file->Deserialize(data, "_sitIdleClipName", _sitIdleClipName);
 	file->Deserialize(data, "_standUpClipName", _standUpClipName);
+	file->Deserialize(data, "_driveClipName", _driveClipName);
 	file->Deserialize(data, "_workStations", _workStations);
 	file->Deserialize(data, "_stationStaffMinSeconds", _stationStaffMinSeconds);
 	file->Deserialize(data, "_stationStaffMaxSeconds", _stationStaffMaxSeconds);
@@ -446,6 +448,7 @@ bool CityRoutineSystemComponent::CreateWidget(HexEngine::ComponentWidget* widget
 		clipEdit(L"Sit Down Clip", _sitDownClipName);
 		clipEdit(L"Sitting Clip", _sitIdleClipName);
 		clipEdit(L"Stand Up Clip", _standUpClipName);
+		clipEdit(L"Driving Clip", _driveClipName);
 	}
 
 	walkMax->SetPrefabOverrideBinding(GetComponentName(), "/_walkMaxDistance");
@@ -1115,6 +1118,16 @@ void CityRoutineSystemComponent::UpdateAgentState(RoutineAgentComponent* agent, 
 			agent->SetTransitPhase(RoutineAgentComponent::TransitPhase::Waiting);
 			agent->SetExecutionState(RoutineExecutionState::WaitForTransit);
 			agent->SetStateTimer(0.0f);
+			// A metro station: in through the entrance and wait on the platform,
+			// where the trains stop (they used to queue on the grass outside the
+			// entrance). Back out to the street if they give up (CleanupAgentTransit).
+			if (stop->HasRemotePlatform())
+			{
+				if (auto* nav = agent->GetEntity()->GetComponent<HexEngine::NavigationComponent>())
+					nav->ClearPath();
+				const uint32_t seed = (uint32_t)(Hash01(agent->GetEntity()->GetName(), 0x57) * 1000.0f);
+				agent->GetEntity()->ForcePosition(stop->GetPlatformSpot(seed));
+			}
 			// Face the road (towards the stop's lane node when it has one).
 			const auto nodes = stop->GetLaneWaypointCandidates();
 			if (auto* node = nodes.empty() ? nullptr : scene->GetEntityByName(nodes.front()); node != nullptr)
@@ -1191,7 +1204,8 @@ void CityRoutineSystemComponent::UpdateAgentState(RoutineAgentComponent* agent, 
 			{
 				if (auto* stopEntity = scene->GetEntityByName(task.transitBoardStop))
 					if (auto* stop = stopEntity->GetComponent<TransitStopComponent>())
-						TryBeginSit(agent, stop->GetWaitCentre(), stop->GetWaitRadius() + _transitSeatRadius, 0.0f, 0.0f, true);
+						TryBeginSit(agent, stop->HasRemotePlatform() ? stop->GetEntity()->GetWorldTM().Translation() : stop->GetWaitCentre(),
+							stop->GetWaitRadius() + _transitSeatRadius, 0.0f, 0.0f, true);
 			}
 		}
 		break;
@@ -1870,10 +1884,13 @@ void CityRoutineSystemComponent::UpdateLocomotionAnimation(RoutineAgentComponent
 		state.requestedClip = -1;
 		return;
 	}
-	// Sitting in a vehicle: a seat on a bus/train, or driving a car.
-	if (clips.sitIdle >= 0)
+	// Sitting in a vehicle: a seat on a bus/train, or driving a car. Car
+	// drivers play the Driving clip (legs forward onto the pedals, so the feet
+	// stay inside the footwell); passengers and bodies without it sit idle.
+	if (clips.sitIdle >= 0 || clips.drive >= 0)
 	{
 		bool seated = false;
+		int32_t seatedClip = clips.sitIdle;
 		auto* scene = entity->GetScene();
 		if (agent->GetTransitPhase() == RoutineAgentComponent::TransitPhase::Riding && !agent->GetTransitVehicleName().empty())
 		{
@@ -1886,15 +1903,17 @@ void CityRoutineSystemComponent::UpdateLocomotionAnimation(RoutineAgentComponent
 			auto* ve = scene != nullptr ? scene->GetEntityByName(agent->GetCurrentVehicleEntityName()) : nullptr;
 			auto* car = ve != nullptr ? ve->GetComponent<TrafficVehicleComponent>() : nullptr;
 			seated = car != nullptr && car->GetDriverName() == entity->GetName();
+			if (clips.drive >= 0)
+				seatedClip = clips.drive;
 		}
-		if (seated)
+		if (seated && seatedClip >= 0)
 		{
 			state.lastPosition = pos;
 			state.hasLastPosition = true;
 			state.smoothedSpeed = 0.0f;
-			if ((int32_t)skel->GetTargetAnimationIndex() != clips.sitIdle)
-				skel->BlendToAnimationIndex((uint32_t)clips.sitIdle);
-			state.requestedClip = clips.sitIdle;
+			if ((int32_t)skel->GetTargetAnimationIndex() != seatedClip)
+				skel->BlendToAnimationIndex((uint32_t)seatedClip);
+			state.requestedClip = seatedClip;
 			return;
 		}
 	}
@@ -1982,6 +2001,95 @@ bool CityRoutineSystemComponent::BeginWalkToPosition(RoutineAgentComponent* agen
 	if (agent->GetWalkSpeed() > 0.0f)
 		nav->SetMovementSpeed(agent->GetWalkSpeed());
 	nav->FindPath(scene->GetNavMeshId(), from, to, 5.0f);   // scene's navmesh (loaded from sidecar)
+
+	// On a metro platform (waiting when a save was made, or left there): the
+	// platforms have no way up on foot - out through the station entrance first.
+	if (!nav->HasPath() || nav->IsPathPartial())
+	{
+		std::vector<TransitStopComponent*> stops;
+		scene->GetComponents<TransitStopComponent>(stops);
+		for (auto* stop : stops)
+		{
+			if (stop == nullptr || !stop->HasRemotePlatform())
+				continue;
+			const math::Vector3 platform = stop->GetEntity()->GetWorldTM().Translation();
+			const float dx = from.x - platform.x, dz = from.z - platform.z;
+			if (std::fabs(from.y - platform.y) > 2.5f || dx * dx + dz * dz > 30.0f * 30.0f)
+				continue;
+			const uint32_t seed = (uint32_t)(Hash01(agent->GetEntity()->GetName(), 0x57) * 1000.0f);
+			const math::Vector3 street = stop->GetWaitSpot(seed);
+			nav->ClearPath();
+			nav->FindPath(scene->GetNavMeshId(), street, to, 5.0f);
+			if (nav->HasPath())
+			{
+				agent->GetEntity()->ForcePosition(street);
+				LOG_INFO("CityRoutineSystem: '%s' was on the %s platform - out through the entrance",
+					agent->GetEntity()->GetName().c_str(), stop->GetEntity()->GetName().c_str());
+			}
+			else
+			{
+				nav->ClearPath();
+				nav->FindPath(scene->GetNavMeshId(), from, to, 5.0f);
+			}
+			break;
+		}
+	}
+
+	// Not on the walkable network at all: no navmesh anywhere near where it stands
+	// (put off a train on the metro viaduct, 6 m up, and saved there - it stood in
+	// mid-air for days, Resident_Connor_Price). The pocket rescue below needs a
+	// partial path; with none at all the walk just failed and was retried forever.
+	// If the START is the problem (it can't even reach its own home / work
+	// entrance) and that entrance does reach the target, move it there.
+	if (!nav->HasPath())
+	{
+		std::vector<math::Vector3> exits;
+		auto addExit = [&](const std::string& venueName)
+		{
+			auto* venue = venueName.empty() ? nullptr : scene->GetEntityByName(venueName);
+			if (venue == nullptr)
+				return;
+			std::string waypoint;
+			if (auto* res = venue->GetComponent<ResidenceComponent>())
+				waypoint = res->ResolveEntryWaypointName();
+			else if (auto* work = venue->GetComponent<PlaceOfWorkComponent>())
+				waypoint = work->ResolveEntryWaypointName();
+			math::Vector3 p;
+			if (!waypoint.empty() && ResolveAnchorPosition(waypoint, p))
+				exits.push_back(p);
+		};
+		addExit(agent->GetSettledVenueName());
+		addExit(agent->GetHomeEntityName());
+		addExit(agent->GetAssignedWorkplaceEntityName());
+		std::sort(exits.begin(), exits.end(), [&](const math::Vector3& a, const math::Vector3& b)
+		{
+			return (a - from).LengthSquared() < (b - from).LengthSquared();
+		});
+		for (const math::Vector3& exit : exits)
+		{
+			// Start fine (it can walk to its own entrance)? Then the target is what
+			// is off the network: leave the agent where it is.
+			nav->ClearPath();
+			nav->FindPath(scene->GetNavMeshId(), from, exit, 5.0f);
+			if (nav->HasPath())
+			{
+				nav->ClearPath();
+				break;
+			}
+			nav->ClearPath();
+			nav->FindPath(scene->GetNavMeshId(), exit, to, 5.0f);
+			if (nav->HasPath() && !nav->IsPathPartial())
+			{
+				agent->GetEntity()->ForcePosition(exit);
+				LOG_INFO("CityRoutineSystem: '%s' was off the walkable network at (%.1f, %.1f, %.1f) - moved to its venue entrance",
+					agent->GetEntity()->GetName().c_str(), from.x, from.y, from.z);
+				break;
+			}
+			nav->ClearPath();
+		}
+		if (!nav->HasPath())
+			nav->FindPath(scene->GetNavMeshId(), agent->GetEntity()->GetWorldTM().Translation(), to, 5.0f);
+	}
 
 	// Stuck in a navmesh pocket inside a venue (several houses have a kitchen /
 	// back-yard half that doesn't connect to the front door): the partial path
@@ -3642,6 +3750,8 @@ const CityRoutineSystemComponent::LocomotionClips* CityRoutineSystemComponent::G
 				clips.sitIdle = i;
 			if (clips.standUp < 0 && _stricmp(n, _standUpClipName.c_str()) == 0)
 				clips.standUp = i;
+			if (clips.drive < 0 && _stricmp(n, _driveClipName.c_str()) == 0)
+				clips.drive = i;
 		}
 		for (int32_t i = 0; i < (int32_t)anims.size(); ++i)
 		{
@@ -4141,7 +4251,20 @@ void CityRoutineSystemComponent::CleanupAgentTransit(RoutineAgentComponent* agen
 		{
 			if (auto* stopEntity = scene->GetEntityByName(active->transitBoardStop))
 				if (auto* stop = stopEntity->GetComponent<TransitStopComponent>())
+				{
 					stop->RemoveWaiting(agent->GetEntity()->GetName());
+					// Gave up while waiting on a metro platform: back out through the
+					// entrance to the street (the platform has no way up on foot).
+					const math::Vector3 at = agent->GetEntity()->GetWorldTM().Translation();
+					const math::Vector3 platform = stopEntity->GetWorldTM().Translation();
+					if (agent->GetTransitVehicleName().empty() && stop->HasRemotePlatform() && std::fabs(at.y - platform.y) < 2.5f)
+					{
+						if (auto* nav = agent->GetEntity()->GetComponent<HexEngine::NavigationComponent>())
+							nav->ClearPath();
+						const uint32_t seed = (uint32_t)(Hash01(agent->GetEntity()->GetName(), 0x57) * 1000.0f);
+						agent->GetEntity()->ForcePosition(stop->GetWaitSpot(seed));
+					}
+				}
 		}
 		if (!agent->GetTransitVehicleName().empty())
 		{

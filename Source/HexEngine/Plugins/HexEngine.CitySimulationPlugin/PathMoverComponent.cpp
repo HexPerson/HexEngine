@@ -3,12 +3,16 @@
 #include <HexEngine.Core/Entity/Component/Transform.hpp>
 #include <HexEngine.Core/Entity/Component/StaticMeshComponent.hpp>
 #include <HexEngine.Core/Graphics/DebugRenderer.hpp>
+#include <HexEngine.Core/Physics/IPhysicsSystem.hpp>
+#include <HexEngine.Core/Physics/IRigidBody.hpp>
+#include <HexEngine.Core/Scene/Mesh.hpp>
 #include <HexEngine.Core/GUI/Elements/Checkbox.hpp>
 #include <HexEngine.Core/GUI/Elements/ComponentWidget.hpp>
 #include <HexEngine.Core/GUI/Elements/DragFloat.hpp>
 #include <HexEngine.Core/GUI/Elements/EntitySearch.hpp>
 #include <HexEngine.Core/Scene/Scene.hpp>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 
 namespace
@@ -44,7 +48,142 @@ PathMoverComponent::PathMoverComponent(HexEngine::Entity* entity, PathMoverCompo
 		_bobFrequency = copy->_bobFrequency;
 		_rollAmplitude = copy->_rollAmplitude;
 		_previewInEditor = copy->_previewInEditor;
+		_collide = copy->_collide;
+		_dockSeconds = copy->_dockSeconds;
+		_dockDecel = copy->_dockDecel;
 	}
+}
+
+PathMoverComponent::~PathMoverComponent()
+{
+	DestroyBody();
+}
+
+void PathMoverComponent::Destroy()
+{
+	DestroyBody();
+	UpdateComponent::Destroy();
+}
+
+void PathMoverComponent::DestroyBody()
+{
+	if (_body != nullptr && HexEngine::g_pEnv != nullptr && HexEngine::g_pEnv->_physicsSystem != nullptr)
+		HexEngine::g_pEnv->_physicsSystem->DestroyRigidBody(_body);
+	_body = nullptr;
+	_bodyTried = false;
+	_bodyWait = 0.0f;
+}
+
+void PathMoverComponent::WorldPose(math::Vector3& pos, math::Quaternion& rot) const
+{
+	// Rotation from the transform chain, not Matrix::Decompose (scaled / mirrored
+	// models - see TransitVehicleComponent::PostUpdate).
+	auto* entity = GetEntity();
+	pos = entity->GetWorldTM().Translation();
+	rot = entity->GetRotation();
+	for (auto* parent = entity->GetParent(); parent != nullptr; parent = parent->GetParent())
+	{
+		rot = rot * parent->GetRotation();
+		rot.Normalize();
+	}
+}
+
+bool PathMoverComponent::BuildBody()
+{
+	auto* entity = GetEntity();
+	auto* tf = entity != nullptr ? entity->GetComponent<HexEngine::Transform>() : nullptr;
+	if (tf == nullptr || HexEngine::g_pEnv == nullptr || HexEngine::g_pEnv->_physicsSystem == nullptr)
+		return true;   // nothing to build with: don't retry
+
+	// Every mesh under the mover, in the body's frame. The physics layer scales
+	// a triangle mesh by the entity's absolute scale (boats are imported at
+	// x100), so divide that back out here.
+	math::Vector3 pos;
+	math::Quaternion rot;
+	WorldPose(pos, rot);
+	const math::Matrix toBody = (math::Matrix::CreateFromQuaternion(rot) * math::Matrix::CreateTranslation(pos)).Invert();
+	math::Vector3 scale = entity->GetAbsoluteScale();
+	scale.x = std::fabs(scale.x) > 1e-6f ? scale.x : 1.0f;
+	scale.y = std::fabs(scale.y) > 1e-6f ? scale.y : 1.0f;
+	scale.z = std::fabs(scale.z) > 1e-6f ? scale.z : 1.0f;
+
+	std::vector<math::Vector3> vertices;
+	std::vector<HexEngine::MeshIndexFormat> indices;
+	std::vector<HexEngine::Entity*> stack{ entity };
+	while (!stack.empty())
+	{
+		auto* e = stack.back();
+		stack.pop_back();
+		for (auto* child : e->GetChildren())
+			if (child != nullptr && !child->IsPendingDeletion())
+				stack.push_back(child);
+		auto* smc = e->GetComponent<HexEngine::StaticMeshComponent>();
+		if (smc == nullptr)
+			continue;
+		auto mesh = smc->GetMesh();
+		if (mesh == nullptr || mesh->GetVertices().empty() || mesh->GetIndices().empty())
+			return false;   // still loading: try again next frame
+		const math::Matrix m = e->GetWorldTM() * toBody;
+		const auto base = (HexEngine::MeshIndexFormat)vertices.size();
+		for (const auto& v : mesh->GetVertices())
+		{
+			const math::Vector3 p = math::Vector3::Transform(math::Vector3(v._position.x, v._position.y, v._position.z), m);
+			vertices.push_back(math::Vector3(p.x / scale.x, p.y / scale.y, p.z / scale.z));
+		}
+		for (auto i : mesh->GetIndices())
+			indices.push_back(base + i);
+	}
+	if (vertices.empty() || indices.size() < 3)
+		return true;
+
+	_body = HexEngine::g_pEnv->_physicsSystem->CreateRigidBody(tf, nullptr, HexEngine::IRigidBody::BodyType::Kinematic);
+	if (_body == nullptr)
+		return true;
+	_body->SetPoseWritebackEnabled(false);
+	if (_body->AddTriangleMeshCollider(vertices, indices, (uint32_t)(indices.size() / 3), true) == nullptr)
+	{
+		LOG_WARN("PathMover '%s': the collider mesh failed to cook", entity->GetName().c_str());
+		DestroyBody();
+		return true;
+	}
+	_body->UpdatePoseRotation(rot);
+	_body->UpdatePosePosition(pos);
+	return true;
+}
+
+void PathMoverComponent::PostUpdate(float frameTime)
+{
+	(void)frameTime;
+	if (_body == nullptr || GetEntity() == nullptr)
+		return;
+	// After everything moved this frame, so a rider is carried with the latest pose.
+	math::Vector3 pos;
+	math::Quaternion rot;
+	WorldPose(pos, rot);
+	_body->UpdatePoseRotation(rot);
+	_body->UpdatePosePosition(pos);
+}
+
+float PathMoverComponent::DockSpeed(float& snapTo) const
+{
+	snapTo = -1.0f;
+	if (_docks.empty() || !_closedLoop || _length <= 0.01f || _dockSeconds <= 0.0f)
+		return _speed;
+	const float a = std::max(0.05f, _dockDecel);
+	float ahead = FLT_MAX, behind = FLT_MAX, aheadAt = 0.0f;
+	for (float d : _docks)
+	{
+		const float fwd = std::fmod(std::fmod(d - _distance, _length) + _length, _length);
+		const float back = std::fmod(std::fmod(_distance - d, _length) + _length, _length);
+		if (fwd < ahead) { ahead = fwd; aheadAt = d; }
+		behind = std::min(behind, back);
+	}
+	const float crawl = 0.25f;
+	float v = std::min(_speed, std::max(crawl, std::sqrt(2.0f * a * ahead)));
+	v = std::min(v, std::max(crawl, std::sqrt(2.0f * a * behind)));
+	if (ahead <= v * 0.1f + 0.02f)
+		snapTo = aheadAt;
+	return v;
 }
 
 bool PathMoverComponent::RebuildPath()
@@ -79,6 +218,10 @@ bool PathMoverComponent::RebuildPath()
 	if (_closedLoop)
 		_cumulative.push_back(_cumulative.back() + math::Vector3::Distance(_points.back(), _points.front()));
 	_length = _cumulative.back();
+	_docks.clear();
+	for (size_t i = 0; i < waypoints.size(); ++i)
+		if (waypoints[i]->GetName().find("Dock") != std::string::npos)
+			_docks.push_back(_cumulative[i]);
 	return _length > 0.01f;
 }
 
@@ -114,6 +257,9 @@ void PathMoverComponent::Update(float frameTime)
 	if (!running)
 	{
 		_started = false;   // re-read the path (and the start fraction) next run
+		_holdLeft = 0.0f;
+		if (_body != nullptr || _bodyTried)
+			DestroyBody();
 		return;
 	}
 	auto* entity = GetEntity();
@@ -146,7 +292,26 @@ void PathMoverComponent::Update(float frameTime)
 	}
 
 	_time += dt;
-	_distance += _speed * dt * _direction;
+	if (_holdLeft > 0.0f)
+	{
+		_holdLeft -= dt;
+		if (_holdLeft <= 0.0f)
+			_distance += 0.02f;   // just past the stop, so it isn't taken again
+	}
+	else
+	{
+		float snapTo = -1.0f;
+		const float speed = DockSpeed(snapTo);
+		if (snapTo >= 0.0f)
+		{
+			_distance = snapTo;
+			_holdLeft = _dockSeconds;
+		}
+		else
+		{
+			_distance += speed * dt * _direction;
+		}
+	}
 	if (!_closedLoop && (_distance >= _length || _distance <= 0.0f))
 	{
 		_direction = -_direction;
@@ -176,6 +341,14 @@ void PathMoverComponent::Update(float frameTime)
 	}
 	tf->SetPosition(world);
 	tf->SetRotation(rotation);
+
+	if (_collide && _body == nullptr && !_bodyTried && HexEngine::g_pEnv->IsGameRunning())
+	{
+		_bodyWait += dt;
+		// Meshes load asynchronously; give up after half a minute.
+		if (BuildBody() || _bodyWait > 30.0f)
+			_bodyTried = true;
+	}
 }
 
 void PathMoverComponent::OnRenderEditorGizmo(bool isSelected, bool& isHovering)
@@ -206,6 +379,9 @@ void PathMoverComponent::Serialize(json& data, HexEngine::JsonFile* file)
 	file->Serialize(data, "_bobFrequency", _bobFrequency);
 	file->Serialize(data, "_rollAmplitude", _rollAmplitude);
 	file->Serialize(data, "_previewInEditor", _previewInEditor);
+	file->Serialize(data, "_collide", _collide);
+	file->Serialize(data, "_dockSeconds", _dockSeconds);
+	file->Serialize(data, "_dockDecel", _dockDecel);
 }
 
 void PathMoverComponent::Deserialize(json& data, HexEngine::JsonFile* file, uint32_t mask)
@@ -222,6 +398,12 @@ void PathMoverComponent::Deserialize(json& data, HexEngine::JsonFile* file, uint
 	file->Deserialize(data, "_bobFrequency", _bobFrequency);
 	file->Deserialize(data, "_rollAmplitude", _rollAmplitude);
 	file->Deserialize(data, "_previewInEditor", _previewInEditor);
+	if (data.contains("_collide"))
+		file->Deserialize(data, "_collide", _collide);
+	if (data.contains("_dockSeconds"))
+		file->Deserialize(data, "_dockSeconds", _dockSeconds);
+	if (data.contains("_dockDecel"))
+		file->Deserialize(data, "_dockDecel", _dockDecel);
 	_started = false;
 }
 
@@ -243,5 +425,8 @@ bool PathMoverComponent::CreateWidget(HexEngine::ComponentWidget* widget)
 	new DragFloat(widget, widget->GetNextPos(), Point(w, 18), L"Bob Frequency (Hz)", &_bobFrequency, 0.0f, 3.0f, 0.01f, 2);
 	new DragFloat(widget, widget->GetNextPos(), Point(w, 18), L"Roll Amplitude (deg)", &_rollAmplitude, 0.0f, 30.0f, 0.1f, 1);
 	new Checkbox(widget, widget->GetNextPos(), Point(w, 18), L"Preview in editor", &_previewInEditor);
+	new Checkbox(widget, widget->GetNextPos(), Point(w, 18), L"Collide (standable, carries the player)", &_collide);
+	new DragFloat(widget, widget->GetNextPos(), Point(w, 18), L"Stop Seconds (\"Dock\" waypoints)", &_dockSeconds, 0.0f, 600.0f, 1.0f, 0);
+	new DragFloat(widget, widget->GetNextPos(), Point(w, 18), L"Stop Easing (m/s^2)", &_dockDecel, 0.05f, 5.0f, 0.05f, 2);
 	return true;
 }

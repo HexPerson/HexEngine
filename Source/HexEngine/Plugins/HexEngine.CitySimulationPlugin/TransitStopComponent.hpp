@@ -35,6 +35,12 @@ public:
 	float GetWaitRadius() const { return _waitRadius; }
 	// A standing spot in the waiting area, spread deterministically by seed.
 	math::Vector3 GetWaitSpot(uint32_t seed) const;
+	// An underground / elevated station: the stop entity sits on the platform and
+	// _waitOffset puts the waiting area on the street by the entrance (more than
+	// 3 m above / below). Waiting people go through to the platform.
+	bool HasRemotePlatform() const;
+	// A spot on the platform around the stop entity (same spread as GetWaitSpot).
+	math::Vector3 GetPlatformSpot(uint32_t seed) const;
 
 	struct Waiting
 	{

@@ -36,6 +36,17 @@ math::Vector3 TransitStopComponent::GetWaitCentre() const
 	return math::Vector3::Transform(_waitOffset, GetEntity()->GetWorldTM());
 }
 
+bool TransitStopComponent::HasRemotePlatform() const
+{
+	return std::fabs(GetWaitCentre().y - GetEntity()->GetWorldTM().Translation().y) > 3.0f;
+}
+
+math::Vector3 TransitStopComponent::GetPlatformSpot(uint32_t seed) const
+{
+	// The waiting-area spread, moved from the street down / up to the platform.
+	return GetWaitSpot(seed) - GetWaitCentre() + GetEntity()->GetWorldTM().Translation();
+}
+
 math::Vector3 TransitStopComponent::GetWaitSpot(uint32_t seed) const
 {
 	// Golden-angle spiral: spots spread evenly through the disc, no two agents

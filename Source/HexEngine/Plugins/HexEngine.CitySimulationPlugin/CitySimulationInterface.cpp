@@ -19,6 +19,8 @@
 #include "AmbientEmitterComponent.hpp"
 #include "PathMoverComponent.hpp"
 #include "SeatComponent.hpp"
+#include "DepartureBoardComponent.hpp"
+#include "LiftComponent.hpp"
 #include "ParkingLotComponent.hpp"
 #include "DistrictGateComponent.hpp"
 #include "TransitStopComponent.hpp"
@@ -63,6 +65,8 @@ namespace
 		"SeatComponent",
 		"ParkingLotComponent",
 		"DistrictGateComponent",
+		"DepartureBoardComponent",
+		"LiftComponent",
 	};
 
 	math::Vector3 ResolveRoadForwardVector(RoadComponent::ForwardAxis axis)
@@ -122,6 +126,8 @@ bool CitySimulationInterface::Create()
 	REG_CLASS(SeatComponent);
 	REG_CLASS(ParkingLotComponent);
 	REG_CLASS(DistrictGateComponent);
+	REG_CLASS(DepartureBoardComponent);
+	REG_CLASS(LiftComponent);
 
 	// Walkers wait at signal-controlled crossings showing DON'T WALK.
 	NavigationComponent::SetSegmentGate(&TrafficSignalControllerComponent::IsPedestrianStepAllowed);

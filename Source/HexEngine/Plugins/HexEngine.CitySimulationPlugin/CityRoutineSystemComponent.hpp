@@ -162,6 +162,7 @@ private:
 		int32_t sitDown = -1;	// optional: bodies without them never sit
 		int32_t sitIdle = -1;
 		int32_t standUp = -1;
+		int32_t drive = -1;	// optional: car drivers (hands on the wheel, feet on the pedals); falls back to sitIdle
 	};
 	// Cached clip lookup for an agent's skeleton (null data = none).
 	const LocomotionClips* GetAgentClips(HexEngine::Entity* entity);
@@ -378,6 +379,7 @@ private:
 	std::string _sitDownClipName = "Stand To Sit";
 	std::string _sitIdleClipName = "Sitting Idle";
 	std::string _standUpClipName = "Sit To Stand";
+	std::string _driveClipName = "Driving";
 	std::unordered_map<std::string, SitState> _sitStates;	// runtime
 	uint32_t _sitRng = 0x51A7u;
 
