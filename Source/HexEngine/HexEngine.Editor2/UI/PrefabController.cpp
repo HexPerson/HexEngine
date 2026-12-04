@@ -8,6 +8,7 @@
 
 #include <HexEngine.Core\FileSystem\DiskFile.hpp>
 #include <HexEngine.Core\FileSystem\PrefabLoader.hpp>
+#include <HexEngine.Core\Entity\Component\RigidBody.hpp>
 #include <HexEngine.Core\FileSystem\SceneSaveFile.hpp>
 #include <HexEngine.Core\Scene\SceneFramingUtils.hpp>
 #include <algorithm>
@@ -1882,6 +1883,24 @@ namespace HexEditor
 			return Detail::CaptureEntityHierarchyRecursive(root, out);
 		}
 
+		// Entity::Deserialize writes transforms with the NoNotify setters, and a
+		// static body never follows a plain transform change anyway, so a synced
+		// instance kept its OLD colliders: a wall the prefab moved stayed solid
+		// where it used to be (and the new spot stayed open) until the scene was
+		// reloaded or play stopped. Put every body where its transform now says.
+		void TeleportBodiesInHierarchy(HexEngine::Entity* entity, bool recurse = true)
+		{
+			if (entity == nullptr || entity->IsPendingDeletion())
+				return;
+			if (auto* body = entity->GetComponent<HexEngine::RigidBody>(); body != nullptr)
+				body->TeleportToTransform();
+			if (recurse)
+			{
+				for (auto* child : entity->GetChildren())
+					TeleportBodiesInHierarchy(child, true);
+			}
+		}
+
 		// Puts an instance hierarchy back to `target` without recreating entities
 		// that still exist: `other` is the state being left, whose extra entities
 		// (children the sync added) are destroyed.
@@ -1960,6 +1979,12 @@ namespace HexEditor
 						entity->RemoveComponent(component);
 					}
 				}
+			}
+
+			for (const auto& snapshot : target.entities)
+			{
+				if (auto* entity = scene->GetEntityByName(snapshot.entityName); entity != nullptr)
+					TeleportBodiesInHierarchy(entity, false);
 			}
 
 			scene->ForceRebuildPVS();
@@ -2394,6 +2419,7 @@ namespace HexEditor
 
 			SyncEntityFromPrefab(root, sourceRoot, true, prefabPath, sourceRoot->GetName());
 			root->SetPrefabRevision(it->second.revision);
+			TeleportBodiesInHierarchy(root);
 
 			if (haveBefore && CaptureInstanceSnapshot(root, item.after))
 				transaction->Add(std::move(item));

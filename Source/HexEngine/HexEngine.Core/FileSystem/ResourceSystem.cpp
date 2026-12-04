@@ -478,7 +478,57 @@ namespace HexEngine
 			return resource;
 		}
 
-		
+		// An absolute path that no mounted file system claims - a file on
+		// another drive, or outside every data directory (e.g. a project's
+		// .hexengine/thumbnail.png in the project browser, before any project
+		// is mounted). Load it straight from disk. It gets a private disk-backed
+		// FileSystem (the base class is plain fs::exists / DiskFile reads), not
+		// the engine's default one: that may be EngineAssets.pkg, whose
+		// existence check only consults the package's table of contents.
+		if (localPath.is_absolute())
+		{
+			std::error_code ec;
+			if (fs::is_regular_file(localPath, ec))
+			{
+				static FileSystem s_looseFiles(L"Loose");
+
+				const fs::path absoluteKey = NormalizeAbsoluteResourcePath(localPath);
+				const std::string fileExtension = localPath.extension().string();
+
+				auto loader = FindResourceLoaderForExtension(fileExtension);
+				if (!loader)
+				{
+					LOG_CRIT("No IResourceLoader is associated with the file extension '%s'!", fileExtension.c_str());
+					return nullptr;
+				}
+
+				LOG_INFO("Loading resource '%S' from outside every mounted file system", localPath.c_str());
+
+				resource = loader->LoadResourceFromFile(localPath, &s_looseFiles, options);
+				if (!resource)
+				{
+					LOG_CRIT("Failed to load resource '%S'", localPath.c_str());
+					CON_ECHO("^rFailed to load resource '%s'", localPath.string().c_str());
+					return nullptr;
+				}
+
+				resource->_loader = loader;
+				resource->_fs = &s_looseFiles;
+				// The absolute path doubles as the key: there is no file-system
+				// prefix that would make a shorter one unique.
+				resource->_fsRelativePath = absoluteKey;
+				resource->_absolutePath = localPath;
+				resource->_relativePath = localPath;
+				resource->_id = _currentResourceId++;
+
+				_loadedResources[resource->GetFileSystemPath()] = resource;
+				_loadedResourcesByAbsolute[absoluteKey] = resource;
+				_idToResourceMap[resource->_id] = resource;
+
+				return resource;
+			}
+		}
+
 		return nullptr;
 	}
 

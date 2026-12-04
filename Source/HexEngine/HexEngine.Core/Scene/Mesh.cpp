@@ -149,13 +149,14 @@ namespace HexEngine
 		// and the main thread: two first callers assigning _cachedFullName at once
 		// corrupted the string (crash in Mesh::CreateInstance during an editor
 		// project load, 2026-11-27). Build it under a lock; once set it never changes.
+		// The check itself is under the lock too: an unlocked length() check let a
+		// second thread see the new size while the first was still inside the
+		// string's reallocating assign, and copy from a null buffer (same crash,
+		// 2026-12-03). Uncontended, the lock costs nanoseconds.
 		static std::mutex s_fullNameMutex;
+		std::lock_guard<std::mutex> lock(s_fullNameMutex);
 		if (_cachedFullName.length() == 0)
 		{
-			std::lock_guard<std::mutex> lock(s_fullNameMutex);
-			if (_cachedFullName.length() != 0)
-				return _cachedFullName;
-
 			std::string name;
 
 			if (_relativePath.empty() == false)

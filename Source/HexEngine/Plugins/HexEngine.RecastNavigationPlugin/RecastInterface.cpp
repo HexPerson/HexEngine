@@ -950,7 +950,10 @@ void RecastInterface::FindPath(const PathParams& params, PathResult& result)
 		pathRefs.data(), &pathCount,
 		HexEngine::MaxPaths); dtStatusFailed(status))
 	{
-		LOG_CRIT("findPath failed");
+		// A query that can't be answered (an endpoint with no polygon in reach) is a
+		// normal outcome, not a fault: LOG_CRIT raises a modal box that froze the
+		// editor on a bridge find_path (2026-12-03).
+		LOG_WARN("findPath failed (status 0x%x)", (unsigned)status);
 		return;
 	}
 

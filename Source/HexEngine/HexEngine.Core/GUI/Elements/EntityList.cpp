@@ -1214,9 +1214,16 @@ namespace HexEngine
 			AddEntityInternal(entity, sceneRoot, parentWalkGuard);
 		}
 
-		if (state.selectedEntity != nullptr && state.selectedEntity->GetScene() == scene.get() && !state.selectedEntity->IsPendingDeletion())
+		// The remembered selection can be a freed entity (a play-mode / weather
+		// entity deleted since it was picked): dereferencing it crashed the editor
+		// (AV in IsPendingDeletion, 2026-12-02). Only focus it when it is in the
+		// scene's live set collected above - a set lookup, no dereference.
+		if (state.selectedEntity != nullptr)
 		{
-			FocusEntity(state.selectedEntity);
+			if (uniqueEntities.find(state.selectedEntity) != uniqueEntities.end())
+				FocusEntity(state.selectedEntity);
+			else
+				state.selectedEntity = nullptr;
 		}
 	}
 

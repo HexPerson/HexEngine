@@ -41,6 +41,8 @@ namespace HexEditor
 		bool OnRevertVariantComponent(const std::string& componentName);
 		bool OnRevertPrefabInstance(HexEngine::Button* button);
 		bool OnApplyPrefabInstance(HexEngine::Button* button);
+		// Opens the prefab the inspected entity was spawned from in the prefab stage.
+		bool OnEditPrefab(HexEngine::Button* button);
 		bool OnOpenPrefabOverrides(HexEngine::Button* button);
 		bool OnRevertPrefabPropertyOverride(const std::string& componentName, const std::string& propertyPath);
 		bool OnRevertPrefabComponentOverrides(const std::string& componentName);
@@ -89,6 +91,7 @@ namespace HexEditor
 		HexEngine::Button* _revertPrefabBtn = nullptr;
 		HexEngine::Button* _applyPrefabBtn = nullptr;
 		HexEngine::Button* _updatePrefabBtn = nullptr;	// enabled when the instance's prefab changed since it was built
+		HexEngine::Button* _editPrefabBtn = nullptr;	// enabled on any entity spawned from a prefab
 		HexEngine::Button* _prefabOverridesBtn = nullptr;
 		HexEngine::ScrollView* _componentScroll = nullptr;
 		HexEngine::TabView* _tabs = nullptr;

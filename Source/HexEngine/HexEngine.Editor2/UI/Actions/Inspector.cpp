@@ -82,7 +82,9 @@ namespace HexEditor
 			_revertPrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, top + 90), HexEngine::Point(prefabButtonWidth, 22), L"Revert Prefab", std::bind(&Inspector::OnRevertPrefabInstance, this, std::placeholders::_1));
 			_applyPrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(10 + prefabButtonWidth, top + 90), HexEngine::Point(prefabButtonWidth, 22), L"Apply Prefab", std::bind(&Inspector::OnApplyPrefabInstance, this, std::placeholders::_1));
 			_prefabOverridesBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, top + 116), HexEngine::Point(prefabButtonWidth, 22), L"Overrides...", std::bind(&Inspector::OnOpenPrefabOverrides, this, std::placeholders::_1));
-			_updatePrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(10 + prefabButtonWidth, top + 116), HexEngine::Point(prefabButtonWidth, 22), L"Update from Prefab",
+			_editPrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(10 + prefabButtonWidth, top + 116), HexEngine::Point(prefabButtonWidth, 22), L"Edit Prefab", std::bind(&Inspector::OnEditPrefab, this, std::placeholders::_1));
+			_editPrefabBtn->SetTooltip(L"Open the prefab this entity was spawned from in the prefab stage");
+			_updatePrefabBtn = new HexEngine::Button(entityTab, HexEngine::Point(5, top + 142), HexEngine::Point(prefabButtonWidth, 22), L"Update from Prefab",
 				[this](HexEngine::Button*)
 				{
 					if (_inspecting != nullptr && g_pUIManager != nullptr && g_pUIManager->UpdatePrefabInstanceFromAsset(_inspecting))
@@ -97,7 +99,8 @@ namespace HexEditor
 			_revertPrefabBtn->DisableRecursive();
 			_applyPrefabBtn->DisableRecursive();
 			_prefabOverridesBtn->DisableRecursive();
-			_componentScroll = new HexEngine::ScrollView(entityTab, HexEngine::Point(5, top + 145), HexEngine::Point(size.x - 10, std::max(40, size.y - top - 155)));
+			_editPrefabBtn->DisableRecursive();
+			_componentScroll = new HexEngine::ScrollView(entityTab, HexEngine::Point(5, top + 171), HexEngine::Point(size.x - 10, std::max(40, size.y - top - 181)));
 			_componentScroll->SetManualContentHeight(0);
 		}
 
@@ -365,6 +368,8 @@ namespace HexEditor
 				_prefabOverridesBtn->DisableRecursive();
 				_prefabOverrideRows.clear();
 			}
+			if (_editPrefabBtn != nullptr)
+				_editPrefabBtn->DisableRecursive();
 			ClearInspectorWidgets();
 			return;
 		}
@@ -450,6 +455,15 @@ namespace HexEditor
 				_prefabOverridesBtn->DisableRecursive();
 		}
 
+		// Edit Prefab: any entity spawned from a prefab (the root or a part of it).
+		if (_editPrefabBtn != nullptr)
+		{
+			if (showPrefabFieldOverrides)
+				_editPrefabBtn->EnableRecursive();
+			else
+				_editPrefabBtn->DisableRecursive();
+		}
+
 		if ((!showPrefabButtons || !hasPrefabOverrides) && _prefabOverridesDialog != nullptr)
 		{
 			ClosePrefabOverrideDialog();
@@ -475,7 +489,7 @@ namespace HexEditor
 
 			_inspecting->SetFlag(HexEngine::EntityFlags::SelectedInEditor);
 
-			const int32_t scrollTop = EntityTabTop() + (showPrefabButtons ? 145 : 110);
+			const int32_t scrollTop = EntityTabTop() + ((showPrefabButtons || showPrefabFieldOverrides) ? 171 : 110);
 			int32_t y = scrollTop;
 			if (_componentScroll != nullptr)
 			{
@@ -815,6 +829,34 @@ namespace HexEditor
 			InspectEntity(newRoot);
 		}
 
+		return true;
+	}
+
+	bool Inspector::OnEditPrefab(HexEngine::Button* button)
+	{
+		if (_inspecting == nullptr || g_pUIManager == nullptr)
+			return true;
+
+		// The instance root carries the prefab link; a part of the prefab walks up to it.
+		fs::path prefabPath;
+		for (HexEngine::Entity* e = _inspecting; e != nullptr; e = e->GetParent())
+		{
+			if (e->IsPrefabInstanceRoot() && !e->GetPrefabSourcePath().empty())
+			{
+				prefabPath = e->GetPrefabSourcePath();
+				break;
+			}
+		}
+		if (prefabPath.empty() && _inspecting->IsPrefabInstance())
+			prefabPath = _inspecting->GetPrefabSourcePath();
+		if (prefabPath.empty())
+		{
+			LOG_WARN("Edit Prefab: '%s' wasn't spawned from a prefab", _inspecting->GetName().c_str());
+			return true;
+		}
+
+		if (!g_pUIManager->OpenPrefabStage(prefabPath))
+			LOG_WARN("Edit Prefab: couldn't open '%s' (stop play first; see the log)", prefabPath.string().c_str());
 		return true;
 	}
 
