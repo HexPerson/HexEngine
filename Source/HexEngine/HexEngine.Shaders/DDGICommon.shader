@@ -402,5 +402,20 @@
 		return envSpecular * vis + specularReflectance * max(p.rgb, 0.0f.xxx) * (1.0f - vis);
 	}
 
+	// How much of the sky a point sees around `dir`, remapped so open ground
+	// and exterior walls (about half sky, half street) read 1 and a roofed
+	// room reads 0. For light that comes FROM the sky and nothing else - the
+	// lightning flash lit the subway, the windowless cinema and every
+	// interior exactly like the street. 1 while DDGI is off or the point is
+	// outside the probe volume (nothing to occlude with). Callers bind the
+	// probes (DDGI::BindForReflectionPS); with b8 unbound this returns 1.
+	float DdgiSkyOpenness(float3 worldPos, float3 normal, float3 toEye, float3 dir)
+	{
+		if (g_ddgiCascade[0].dims.w <= 0)
+			return 1.0f;
+		const float vis = saturate(DdgiSampleDirectional4(worldPos, normal, toEye, dir).a);
+		return smoothstep(0.04f, 0.40f, vis);
+	}
+
 #endif
 }

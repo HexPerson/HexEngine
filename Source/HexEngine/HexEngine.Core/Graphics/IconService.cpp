@@ -15,7 +15,9 @@ constexpr int32_t kIconSize = 800;
 constexpr size_t kMaxAsyncMeshPreviewLoads = 3;
 constexpr size_t kMaxResidentGeneratedIcons = 512;
 // 2: icons are lit (SceneFlags::PreviewLighting); v1 caches hold flat unlit albedo.
-constexpr int32_t kDiskCacheVersion = 2;
+// 3: lit previews keep flat ambient + fixed exposure, SDR output, centred
+// crop at the shared buffer size, bind-pose skinned meshes (2026-12-03).
+constexpr int32_t kDiskCacheVersion = 3;
 constexpr uint8_t kMaxAsyncMeshPreviewRetries = 2;
 
 namespace
@@ -400,7 +402,19 @@ namespace HexEngine
 		if (auto* sun = _iconScene->GetSunLight(); sun != nullptr && sun->GetEntity() != nullptr)
 		{
 			sun->GetEntity()->SetFlag(EntityFlags::DoNotSave);
+
+			// Key light over the camera's left shoulder. The default sun points
+			// down -Z, which left the +X face the icon camera sees (it looks
+			// along (-1,-0.65,-1), see FrameCameraToPreviewRoots) at N.L = 0.
+			// This lights the three visible faces at roughly 0.45 / 0.75 / 0.5.
+			math::Vector3 dir(-0.45f, -0.74f, -0.49f);
+			dir.Normalize();
+			const float yaw = std::atan2(-dir.x, -dir.z);
+			const float pitch = std::asin(std::clamp(dir.y, -1.0f, 1.0f));
+			sun->GetEntity()->SetRotation(math::Quaternion::CreateFromYawPitchRoll(yaw, pitch, 0.0f));
+			sun->GetEntity()->SetPosition(-dir * 550.0f);
 		}
+		_blitShader = IShader::Create("EngineData.Shaders/UIBasic.hcs");
 		_iconScene->SetName(sceneName);
 		g_pEnv->_debugGui->RemoveCallback(_iconScene.get());
 
@@ -989,7 +1003,11 @@ namespace HexEngine
 			// PreviewLighting: run the deferred light pass so thumbnails show the
 			// icon scene's sun and shadows instead of flat albedo, without the post
 			// chain whose temporal history belongs to the main view.
-			_iconScene->SetFlags(SceneFlags::Renderable | SceneFlags::PreviewLighting);
+			// Utility: SetFlags REPLACES the flags, and without Utility the icon
+			// camera counts as an active main camera - it resized the shared
+			// renderer to its own size for every icon (resetting the main view's
+			// history) and could take the upscaler.
+			_iconScene->SetFlags(SceneFlags::Utility | SceneFlags::Renderable | SceneFlags::PreviewLighting);
 
 			g_pEnv->GetGraphicsDevice().SetClearColour(math::Color(HEX_RGB_TO_FLOAT3(40, 44, 48)));
 
@@ -1014,7 +1032,25 @@ namespace HexEngine
 				return;
 			}
 
+			auto lastScene = g_pEnv->_sceneManager->GetCurrentScene();
 			g_pEnv->_sceneManager->SetActiveScene(_iconScene);
+
+			// Rasterise at the shared renderer's size. The deferred fullscreen
+			// passes map the camera VIEWPORT onto the whole gbuffer, so a
+			// smaller viewport sampled the wrong region (cropped / stretched
+			// icons). Same vertical FOV at the wider aspect, so the centred
+			// square cropped out below frames exactly like the old square view.
+			if (auto* beauty = g_pEnv->_sceneRenderer->GetBeautyTexture(); beauty != nullptr)
+			{
+				const int32_t bw = (int32_t)beauty->GetWidth();
+				const int32_t bh = (int32_t)beauty->GetHeight();
+				const auto& vp = _camera->GetViewport();
+				if (bw > 0 && bh > 0 && ((int32_t)vp.width != bw || (int32_t)vp.height != bh || _camera->GetRenderTarget() == nullptr))
+				{
+					_camera->SetPespectiveParameters(60.0f, (float)bw / (float)bh, 1.0f, 2000.0f);
+					_camera->SetViewportWithTargetSize(math::Viewport(0.0f, 0.0f, (float)bw, (float)bh), bw, bh);
+				}
+			}
 			_camera->GetRenderTarget()->ClearRenderTargetView(math::Color(HEX_RGB_TO_FLOAT3(40, 44, 48)));
 			ClearPreviewEntities();
 
@@ -1048,6 +1084,9 @@ namespace HexEngine
 					{
 						_iconScene->DestroyEntity(dummyEnt, false);
 						_queuedPaths.erase(path);
+						_iconScene->SetFlags(SceneFlags::Utility);
+						if (lastScene != nullptr)
+							g_pEnv->_sceneManager->SetActiveScene(lastScene);
 						return;
 					}
 
@@ -1130,7 +1169,29 @@ namespace HexEngine
 					{
 						// Keep icon alpha opaque so UI thumbnail blending does not hide valid RGB.
 						iconTexture->ClearRenderTargetView(math::Color(0, 0, 0, 1));
-						cameraRT->BlendTo_Additive(iconTexture, nullptr);
+
+						// Centred square of the (wide) camera target -> the icon.
+						// The quad covers the whole viewport, so size the viewport
+						// to the source scaled to the icon's height and centre it:
+						// the excess falls outside the target and is clipped.
+						// Explicit viewport (SetRenderTarget sets none - the
+						// tonemap's enlarged one leaked in) and the plain UIBasic
+						// shader (the GUI's HDR variant gamma-darkened every icon).
+						auto* gfx = g_pEnv->_graphicsDevice;
+						const float srcW = (float)std::max(1, cameraRT->GetWidth());
+						const float srcH = (float)std::max(1, cameraRT->GetHeight());
+						const float scale = (float)kIconSize / std::min(srcW, srcH);
+						const float vpW = srcW * scale;
+						const float vpH = srcH * scale;
+						gfx->SetRenderTarget(iconTexture);
+						gfx->SetViewport(*math::Viewport(((float)kIconSize - vpW) * 0.5f, ((float)kIconSize - vpH) * 0.5f, vpW, vpH).Get11());
+						gfx->SetBlendState(BlendState::Opaque);
+						if (auto* gui = g_pEnv->GetUIManager().GetRenderer(); gui != nullptr)
+						{
+							gui->StartFrame(kIconSize, kIconSize);
+							gui->FullScreenTexturedQuad(cameraRT, _blitShader ? _blitShader.get() : nullptr);
+							gui->EndFrame();
+						}
 
 						if (auto it = _icons.find(path); it != _icons.end())
 						{
@@ -1164,6 +1225,13 @@ namespace HexEngine
 			}
 
 			_queuedPaths.erase(path);
+
+			// Hand the frame back: the icon scene left Renderable would be drawn
+			// AGAIN by SceneManager::Render this frame, and the active scene is
+			// what game/editor code reads as "the" scene.
+			_iconScene->SetFlags(SceneFlags::Utility);
+			if (lastScene != nullptr)
+				g_pEnv->_sceneManager->SetActiveScene(lastScene);
 		}
 		else
 		{

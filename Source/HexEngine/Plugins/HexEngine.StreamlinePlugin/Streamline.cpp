@@ -488,11 +488,7 @@ void Streamline::SetDLSSOptions(float sharpness, bool hdr, bool autoExposure, He
 	_dlssOptions.outputWidth = outputWidth;
 	_dlssOptions.outputHeight = outputHeight;
 
-	_dlssOptions.dlaaPreset = sl::DLSSPreset::ePresetA;
-	_dlssOptions.qualityPreset = sl::DLSSPreset::ePresetD;
-	_dlssOptions.balancedPreset = sl::DLSSPreset::ePresetD;
-	_dlssOptions.performancePreset = sl::DLSSPreset::ePresetD;
-	_dlssOptions.ultraPerformancePreset = sl::DLSSPreset::ePresetA;
+	ApplyDLSSPresets();
 
 	if (SL_FAILED(result, slDLSSSetOptions(_viewport, _dlssOptions)))
 	{
@@ -502,6 +498,43 @@ void Streamline::SetDLSSOptions(float sharpness, bool hdr, bool autoExposure, He
 	if (mode == HexEngine::DLSSMode::Off)
 	{
 		slFreeResources(sl::kFeatureDLSS, _viewport);
+	}
+}
+
+void Streamline::ApplyDLSSPresets()
+{
+	// Presets used to be forced to D (A for DLAA / ultra performance). D is the
+	// "favours image stability" model: it keeps history the longest, so with a
+	// still camera a walking NPC left a fading trail of itself over busy
+	// textures (lawns). The DLL's own default (eDefault) is NVIDIA's current
+	// recommendation for the shipped DLL - Preset E on 3.7, the improved
+	// anti-ghosting model - and follows the DLL when it is upgraded.
+	const sl::DLSSPreset preset = (_dlssPreset >= 1 && _dlssPreset <= 7)
+		? (sl::DLSSPreset)((uint32_t)sl::DLSSPreset::ePresetA + (uint32_t)(_dlssPreset - 1))
+		: sl::DLSSPreset::eDefault;
+	_dlssOptions.dlaaPreset = preset;
+	_dlssOptions.qualityPreset = preset;
+	_dlssOptions.balancedPreset = preset;
+	_dlssOptions.performancePreset = preset;
+	_dlssOptions.ultraPerformancePreset = preset;
+	_dlssOptions.ultraQualityPreset = preset;
+}
+
+void Streamline::SetDLSSPreset(int32_t preset)
+{
+	if (preset == _dlssPreset)
+		return;
+	_dlssPreset = preset;
+
+	// Not running: the next SetDLSSOptions applies it.
+	if (!_enabled || _dlssOptions.mode == sl::DLSSMode::eOff)
+		return;
+
+	ApplyDLSSPresets();
+	LOG_INFO("DLSS preset -> %s", preset >= 1 && preset <= 7 ? std::string(1, (char)('A' + preset - 1)).c_str() : "DLL default");
+	if (SL_FAILED(result, slDLSSSetOptions(_viewport, _dlssOptions)))
+	{
+		LOG_WARN("Failed to apply DLSS preset %d (Streamline result %d)", preset, (int32_t)result);
 	}
 }
 

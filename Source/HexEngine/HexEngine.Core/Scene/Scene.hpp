@@ -144,6 +144,13 @@ namespace HexEngine
 
 		void OnGUI();
 
+		// Screen-space GUI that must draw whether or not its owner is on screen
+		// (a fade to black, a short notice). Called from OnGUI after the visible
+		// entities, inside the GUI frame; `owner` is the key for removal. Safe to
+		// add / remove from inside a draw callback.
+		void AddScreenOverlay(const void* owner, std::function<void()> draw);
+		void RemoveScreenOverlay(const void* owner);
+
 
 		//void RenderTransparent(const SceneRenderParameters& params);
 
@@ -328,6 +335,7 @@ namespace HexEngine
 		// level with something solid between it and the surface (a subway
 		// station, a tunnel, a basement - the ocean is infinite, so anything
 		// inland below sea level would otherwise count as underwater) is dry.
+		// Inside a TerrainCutout box (water cut away) also counts as dry.
 		// Costs one upward raycast, only while below the water height.
 		float GetViewDepthBelowWater(const math::Vector3& eye) const;
 		bool IsUnderwater(const math::Vector3& position) const { return HasOcean() && GetDepthBelowWater(position) > 0.0f; }
@@ -623,6 +631,7 @@ namespace HexEngine
 		float _pvsSpatialCellSize = 256.0f;
 		size_t _pvsSpatialAlwaysIncludeCount = 0;
 		size_t _pvsSpatialPoolSizeAtBuild = 0;
-		
+
+		std::vector<std::pair<const void*, std::function<void()>>> _screenOverlays;
 	};
 }

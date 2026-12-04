@@ -208,6 +208,9 @@
 	// 1: the material sways in the wind - the rasterised surface is displaced
 	//    from this static copy, so short-range queries (RTAO) skip it.
 	static const uint kRtInstanceWindSway = 1u;
+	// 2: a mover (RtScene::kInstanceDynamic) - DDGI probe rays skip it so
+	//    passing traffic never enters the probes' long temporal history.
+	static const uint kRtInstanceDynamic = 2u;
 
 	// World-space ray, normalised dir. anyHit: stop at the first hit
 	// (shadow / visibility rays).
@@ -291,6 +294,11 @@
 	bool RtOccludedSkip(float3 origin, float3 dir, float tMax, uint skipKey)
 	{
 		return RtTraceSkip(origin, dir, tMax, true, skipKey).instance != 0xffffffffu;
+	}
+
+	bool RtOccludedSkipFlags(float3 origin, float3 dir, float tMax, uint skipKey, uint skipFlags)
+	{
+		return RtTraceSkipFlags(origin, dir, tMax, true, skipKey, skipFlags).instance != 0xffffffffu;
 	}
 
 	float3 RtUnpackAlbedo(uint packed)

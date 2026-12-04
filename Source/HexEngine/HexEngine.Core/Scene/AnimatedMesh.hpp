@@ -89,5 +89,11 @@ namespace HexEngine
 		// SetBuffers call that always follows it. The mesh is shared between entities,
 		// so this is strictly per-draw state.
 		GpuSkinInstance* _preSkinnedDraw = nullptr;
+		// Same lifetime: true when this draw has a pose to skin with (a
+		// SkeletalAnimationComponent). Without one (asset icons, a skinned mesh
+		// placed as a plain StaticMesh) the draw goes out unskinned in bind
+		// pose - HAS_ANIMATION there skinned with whatever palette the last
+		// animated draw left in b3 (garbled or invisible icons).
+		bool _hasPoseThisDraw = false;
 	};
 }

@@ -47,8 +47,9 @@ namespace HexEngine
 		/** True when r_rtDebug wants the ray tracer (even with r_ddgi off). */
 		static bool WantsRayTracing();
 
-		/** SSR miss fallback: bind probes (b8, t56-t64) when active, else null b8. */
-		void BindForReflectionPS() const;
+		/** SSR miss fallback: bind probes (b8, t56-t64) when active, else null b8.
+		 *  asInactive: null b8 regardless (lit previews must not read the world's probes). */
+		void BindForReflectionPS(bool asInactive = false) const;
 		void UnbindReflectionPS() const;   // drops the BVH SRVs (t52-t55) bound for SSR
 		// Same probe SRVs (t56-64) + constants (b8) for a compute pass that
 		// samples the probes (froxel fog); b8 null while inactive. UnbindCS

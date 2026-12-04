@@ -15,6 +15,8 @@
 #include "../Scene/Mesh.hpp"
 #include "../Scene/MeshInstance.hpp"
 #include "../Input/HVar.hpp"
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace HexEngine
@@ -42,9 +44,28 @@ namespace HexEngine
 	HVar r_particleTransparencyAssist("r_particleTransparencyAssist", "Enable transparency self-overlap assist for particles", false, false, true);
 	HVar r_particleTransparencyDepthBias("r_particleTransparencyDepthBias", "Depth bias strength for transparency assist", 0.25f, 0.0f, 1.0f);
 	HVar r_particleTransparencyDither("r_particleTransparencyDither", "Dither strength for transparency assist", 0.12f, 0.0f, 1.0f);
+	// Quality scale: multiplies every emitter's spawn rate, prewarm and pool size,
+	// so lower graphics settings draw (and simulate) fewer particles - weather
+	// snow/rain is by far the biggest consumer. Games set it from their options.
+	HVar r_particleDensity("r_particleDensity", "Scale on every emitter's spawn rate and particle pool (graphics quality)", 1.0f, 0.05f, 1.0f);
 
 	namespace
 	{
+		float ParticleDensity()
+		{
+			return std::clamp(r_particleDensity._val.f32, 0.05f, 1.0f);
+		}
+
+		uint32_t ScaledEmitterPool(uint32_t maxParticles)
+		{
+			const uint32_t requested = std::max(1u, maxParticles);
+			const float density = ParticleDensity();
+			if (density >= 0.999f)
+				return requested;
+			// Keep a small floor so tiny effects (sparks, a single puff) still show.
+			return std::max(std::min(requested, 16u), (uint32_t)std::ceil((float)requested * density));
+		}
+
 		constexpr uint32_t ParticleFlags_LocalSpace = HEX_BITSET(0);
 		constexpr uint32_t ParticleFlags_ShapePoint = 0;
 		constexpr uint32_t ParticleFlags_ShapeSphere = 1;
@@ -280,7 +301,7 @@ namespace HexEngine
 					continue;
 
 				++candidateEmitterCount;
-				candidateParticleDemand += std::max(1u, emitter.maxParticles);
+				candidateParticleDemand += ScaledEmitterPool(emitter.maxParticles);
 				if (candidateEmitterCount >= maxEmittersBudget)
 					break;
 			}
@@ -318,7 +339,7 @@ namespace HexEngine
 				if (!emitter.enabled)
 					continue;
 
-				const uint32_t requestedEmitterParticles = std::max(1u, emitter.maxParticles);
+				const uint32_t requestedEmitterParticles = ScaledEmitterPool(emitter.maxParticles);
 
 				if (!hasRequestedRenderResource)
 				{
@@ -378,7 +399,8 @@ namespace HexEngine
 				if (IsEmitterEnabledForPlay(component, emitter))
 				{
 					const float effectiveDt = dt * component->GetTimeScale();
-					runtimeState.emissionRemainder[emitterIdx] += emitter.emission.rate * std::max(effectiveDt, 0.0f);
+					const float scaledRate = emitter.emission.rate * ParticleDensity();
+					runtimeState.emissionRemainder[emitterIdx] += scaledRate * std::max(effectiveDt, 0.0f);
 					const uint32_t rateSpawn = (uint32_t)std::floor(runtimeState.emissionRemainder[emitterIdx]);
 					runtimeState.emissionRemainder[emitterIdx] -= (float)rateSpawn;
 					spawnCount += rateSpawn;
@@ -391,7 +413,7 @@ namespace HexEngine
 
 					if (runtimeState.needsReset && emitter.prewarm)
 					{
-						spawnCount += (uint32_t)std::min<float>((float)emitterMaxParticles, emitter.emission.rate * emitter.emission.prewarmTime);
+						spawnCount += (uint32_t)std::min<float>((float)emitterMaxParticles, scaledRate * emitter.emission.prewarmTime);
 					}
 				}
 

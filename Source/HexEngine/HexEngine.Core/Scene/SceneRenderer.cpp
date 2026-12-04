@@ -262,6 +262,11 @@ namespace HexEngine
 	HVar r_shadowBiasMultiplier("r_shadowBiasMultiplier", "The bias multiplier to use when calculating normal offset", 0.0002f, 0.0f, 1.0f);
 	HVar r_shadowCascadeBlendRange("r_shadowCascadeBlendRange", "The distance to use for blending shadow cascades together", 10.0f, 1.0f, 1000.0f);
 	HVar r_debugScene("r_debugScene", "Draw debugging info for the current scene", 0, 0, 1);
+	// 0 = the DLSS DLL's own default model (Preset E on DLSS 3.7). The old forced
+	// Preset D held history so long that walking NPCs left trails over the lawn
+	// whenever the camera stood still. 1..7 force Preset A..G (C favours the
+	// current frame most, i.e. the least ghosting).
+	HVar r_dlssPreset("r_dlssPreset", "DLSS model preset: 0 = DLL default (E on 3.7), 1..7 = Preset A..G", 0, 0, 7);
 	HVar r_bloomLuminanceThreshold("r_bloomLuminanceThreshold", "Reference luminance where physically-based bloom starts to respond strongly", 1.0f, 0.0f, 32.0f);
 	// With the normalised mip chain this reads as "fraction of light the lens
 	// scatters" - restrained AAA values live around 0.03-0.07 (old default 0.35
@@ -1078,6 +1083,11 @@ namespace HexEngine
 		}
 	HVar r_contrast("r_contrast", "How much contrast to apply to the final render", 1.0f, 0.1f, 3.0f);
 	HVar r_exposure("r_exposure", "How much exposure to apply to the final render", 1.0f, 0.1f, 3.0f);
+	// Lit previews (IconService thumbnails, PreviewLighting without post) skip
+	// ColourGrade, where exposure normally lives; Tonemap.shader applies this
+	// fixed value instead (g_exposureParams.w). Not the main view's adapted
+	// exposure - that changes with whatever the game camera is looking at.
+	HVar r_previewExposure("r_previewExposure", "Fixed exposure for lit previews such as asset icons (no post chain)", 0.45f, 0.05f, 4.0f);
 	HVar r_hueShift("r_hueShift", "How much to adjust the hue by in the final render", 0.0f, -3.0f, 3.0f);
 	HVar r_saturation("r_saturation", "How much to saturate the final render", 1.05f, 0.1f, 3.0f);
 	// HDR display calibration. scRGB linear is defined such that 1.0 = 80
@@ -2024,6 +2034,13 @@ namespace HexEngine
 			if (!(vp.width >= 1.0f) || !(vp.height >= 1.0f))
 				return;
 		}
+
+		// A native main camera needs the renderer at exactly its size before any
+		// pass runs. The editor's Scene-panel sync pauses while a project loads,
+		// and the loading scene's camera (made at the panel size) rendered into
+		// window-sized buffers: a broken frame for the whole load. No-op when
+		// the sizes match, for upscaled cameras and for non-main cameras.
+		camera->SyncRendererToNativeSize();
 
 		// Apply PVS refreshes queued since the update (batched - see Scene::FlushPendingPVS).
 		if (scene != nullptr)
@@ -3608,7 +3625,10 @@ namespace HexEngine
 			// ready yet, captures) the flat ambient stays (x = 0). .yzw are
 			// unused since the voxel GI's occlusion terms were retired; the
 			// cbuffer layout is kept.
-			const bool ddgiOwnsGi = _ddgi.IsActive();
+			// Lit previews never run DDGI (RenderDiffuseGI is main-view only),
+			// so they must keep the flat ambient - handing it to DDGI there left
+			// every icon face that wasn't sun-lit pure black.
+			const bool ddgiOwnsGi = _ddgi.IsActive() && !_previewNoPost;
 			bufferData._giComposeParams = math::Vector4(ddgiOwnsGi ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 			bufferData._pbrEnergyFix = r_pbrEnergyFix._val.b ? 1.0f : 0.0f;
 
@@ -3636,7 +3656,7 @@ namespace HexEngine
 				(float)r_ssrDebugSkyHits._val.i32);
 
 			bufferData._iblParams = math::Vector4(
-				r_iblSkySpecular._val.f32, _ddgi.IsActive() ? 0.0f : r_iblSkyDiffuse._val.f32,
+				r_iblSkySpecular._val.f32, ddgiOwnsGi ? 0.0f : r_iblSkyDiffuse._val.f32,
 				r_iblProbeStrength._val.f32, r_iblProbeDiffuse._val.f32);
 
 			// P1-B toggles ride in the reflection params' spare lanes (x and y are
@@ -3677,7 +3697,11 @@ namespace HexEngine
 			// g_invPreExposure.
 			{
 				const float unitScale = std::max(r_legacyLightScale._val.f32, 1.0f);
-				bufferData._exposureParams = math::Vector4(1.0f / unitScale, unitScale, unitScale, 0.0f);
+				// .w = lit-preview exposure, applied by Tonemap.shader only when
+				// > 0 (the post chain's Tonemap runs after ColourGrade has
+				// already exposed the frame, so it must stay 0 there).
+				bufferData._exposureParams = math::Vector4(1.0f / unitScale, unitScale, unitScale,
+					_previewNoPost ? r_previewExposure._val.f32 : 0.0f);
 			}
 
 			// Shelter/rain occlusion (slice 2). Numbers mirror
@@ -4875,6 +4899,9 @@ namespace HexEngine
 			return;
 		}
 
+		// Cheap: the provider only re-applies options when the value changes.
+		sl->SetDLSSPreset(r_dlssPreset._val.i32);
+
 		StreamlineConstants consts;
 
 		auto viewReprojection = _currentCamera->GetViewMatrix().Invert() * _currentCamera->GetViewMatrixPrev();
@@ -5420,14 +5447,41 @@ namespace HexEngine
 			}
 			else
 			{
-				auto outputShader = g_pEnv->_graphicsDevice->IsHdrOutput()
+				// Lit previews (icons) always land in an 8-bit image, never on
+				// the HDR swap chain: PQ/scRGB output there came out washed/dark.
+				auto outputShader = (g_pEnv->_graphicsDevice->IsHdrOutput() && !_previewNoPost)
 					? _hdrOutputShader.get() : _tonemapShader.get();
 
-				g_pEnv->_graphicsDevice->SetRenderTarget(_currentCamera->GetRenderTarget());
-				// 1:1 with beauty (the renderer's size), not the back buffer: the
-				// editor renders at the Scene panel's size.
-				g_pEnv->_graphicsDevice->SetViewport(Viewport(0.0f, 0.0f,
-					(float)_beautyRT->GetWidth(), (float)_beautyRT->GetHeight()));
+				ITexture2D* outputTarget = _currentCamera->GetRenderTarget();
+				g_pEnv->_graphicsDevice->SetRenderTarget(outputTarget);
+				// The DESTINATION's size (the camera's display size - the Scene
+				// panel in the editor), not beauty's: with an upscaler active,
+				// beauty is at render resolution (~2/3), and a beauty-sized
+				// viewport drew the frame into the top-left 2/3 of the panel
+				// while a scene loaded (post off). The quad stretches beauty.
+				float outW = (float)(outputTarget != nullptr ? outputTarget->GetWidth() : _beautyRT->GetWidth());
+				float outH = (float)(outputTarget != nullptr ? outputTarget->GetHeight() : _beautyRT->GetHeight());
+				// The scene was drawn into the top-left camera-viewport region of
+				// beauty, which is not always all of it: while a project loads the
+				// editor holds off syncing the Scene panel size, and a fresh
+				// scene's camera can render at a size the renderer hasn't caught
+				// up with (seen: the frame in the top-left third of the panel, the
+				// rest black, until loading finished). Enlarge the viewport by
+				// beauty / region so exactly that region lands on the target; the
+				// excess is clipped by the target's bounds.
+				{
+					const auto& camVp = _currentCamera->GetViewport();
+					const float beautyW = (float)_beautyRT->GetWidth();
+					const float beautyH = (float)_beautyRT->GetHeight();
+					if (camVp.width >= 1.0f && camVp.width < beautyW)
+						outW *= std::min(beautyW / camVp.width, 8.0f);
+					if (camVp.height >= 1.0f && camVp.height < beautyH)
+						outH *= std::min(beautyH / camVp.height, 8.0f);
+					// D3D11_VIEWPORT_BOUNDS_MAX.
+					outW = std::min(outW, 32767.0f);
+					outH = std::min(outH, 32767.0f);
+				}
+				g_pEnv->_graphicsDevice->SetViewport(Viewport(0.0f, 0.0f, outW, outH));
 				// P4.7/P4.9: beauty t0 + colour LUT t1 + blue-noise t2 (see the
 				// overlay path).
 				g_pEnv->_graphicsDevice->SetBoundResourceIndex(0);
@@ -5886,7 +5940,10 @@ namespace HexEngine
 			return;
 
 		CloudConstants cloudConstants = {};
-		const bool hasCloudShadowData = (_cloudConstantBuffer != nullptr && _cloudShapeNoise != nullptr && _cloudDetailNoise != nullptr)
+		// Lit previews (icons) sit at the world origin under no sky: the main
+		// world's cloud shadows have nothing to do with them.
+		const bool hasCloudShadowData = !_previewNoPost
+			&& (_cloudConstantBuffer != nullptr && _cloudShapeNoise != nullptr && _cloudDetailNoise != nullptr)
 			&& BuildCloudConstants(_currentCamera, cloudConstants);
 
 		bool hasCloudShadowMap = false;
@@ -5985,7 +6042,9 @@ namespace HexEngine
 				g_pEnv->_graphicsDevice->SetTexture2D(21, _dfgLut);
 				// DDGI probes (t56-64, b8, previous frame's probes): sky
 				// visibility for the env-spec occlusion; nulls b8 when inactive.
-				_ddgi.BindForReflectionPS();
+				// A lit preview must not read the main world's probes at its
+				// own (origin) position, so it binds them as inactive.
+				_ddgi.BindForReflectionPS(_previewNoPost);
 				//_currentShadowMapForComposition = shadowMap;
 				//g_pEnv->_graphicsDevice->SetTexture2D(_shadowMapsAccumulator);
 
@@ -7434,7 +7493,13 @@ namespace HexEngine
 			g_pEnv->_graphicsDevice->SetTexture2D(g_pEnv->_atmosphereLUTs != nullptr ? g_pEnv->_atmosphereLUTs->GetSkyViewLUT() : nullptr);
 			g_pEnv->_graphicsDevice->SetTexture2D(_gbuffer.GetDepthBuffer());
 			g_pEnv->_graphicsDevice->SetConstantBufferPS(6, g_pEnv->_atmosphereLUTs != nullptr ? g_pEnv->_atmosphereLUTs->GetSkyRenderCBuffer() : nullptr);
+			// DDGI probes (t56-64, b8): their sky visibility keeps the
+			// lightning flash out of roofed air (DdgiSkyOpenness). Bound straight
+			// on the context, so the SetTexture2D auto-slot counter is untouched;
+			// nulls b8 (= openness 1) while DDGI is inactive.
+			_ddgi.BindForReflectionPS();
 			guiRenderer->FullScreenTexturedQuad(nullptr, _fogEffect.get());
+			_ddgi.UnbindReflectionPS();
 			g_pEnv->_graphicsDevice->SetConstantBufferPS(6, nullptr);
 
 			//_fogBuffer->CopyTo(_gbuffer.GetDiffuse());

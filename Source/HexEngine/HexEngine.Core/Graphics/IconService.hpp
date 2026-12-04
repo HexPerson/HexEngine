@@ -103,6 +103,9 @@ namespace HexEngine
 
 		std::shared_ptr<Scene> _iconScene;
 		Camera* _camera = nullptr;
+		// Plain (SDR) UI blit for the camera-target -> icon copy: the GUI's
+		// active basic shader on an HDR back buffer applies a 2.2 gamma.
+		std::shared_ptr<IShader> _blitShader;
 		std::vector<Entity*> _previewRootEntities;
 		// True while the icon scene contains preview state that needs cleaning up at the
 		// next CompletedFrame. Lets us early-out of per-frame Update/PVS work whenever

@@ -177,7 +177,11 @@
 		// type keeps its height.
 		const float altitude = worldPos.y - boundsMin.y;
 		const float kDesignDepth = 2050.0f;
-		const float towerDepth = max(1.0f, min(boundsSize.y, lerp(kDesignDepth, max(boundsSize.y, kDesignDepth), storminess)));
+		// Storm towers stop at kStormDepth (4.6 km above the base) however tall the
+		// slab is: at the full 7.65 km slab a 2-3 km wide cell read as a pillar
+		// / cone towering over the street (user: "tall ice-cream cones").
+		const float kStormDepth = 4600.0f;
+		const float towerDepth = max(1.0f, min(boundsSize.y, lerp(kDesignDepth, clamp(boundsSize.y, kDesignDepth, kStormDepth), storminess)));
 		const float hBase = saturate(altitude / kDesignDepth);
 
 		// WIND SHEAR: columns lean downwind with altitude (storm towers
@@ -216,7 +220,9 @@
 		// tropopause stand-in (top ~15% of the tower): the coverage threshold
 		// drops there, so the crown widens out over neighbouring columns.
 		const float anvil = storminess * smoothstep(0.70f, 0.88f, height) * (1.0f - smoothstep(0.95f, 1.0f, height));
-		const float taper = smoothstep(0.30f, 1.0f, height) * lerp(0.02f, 0.26f, cloudType) * (1.0f - 0.55f * storminess) /* full removal = vertical walls */
+		// Storm cells keep 30% of the taper: 45% narrowed the old 7.6 km towers
+		// to a spike ("tall ice-cream cones"); none at all = vertical walls.
+		const float taper = smoothstep(0.30f, 1.0f, height) * lerp(0.02f, 0.26f, cloudType) * (1.0f - 0.70f * storminess) /* full removal = vertical walls */
 		                  - anvil * 0.10f; // 0.22 merged towers into one ceiling overhead
 		const float columnCoverage = smoothstep(threshold + taper, threshold + 0.24f + taper, wm);
 		if (columnCoverage <= 0.002f)
@@ -253,7 +259,16 @@
 		// altitude varies and the light march turns those bumps into the
 		// light/dark mottling you actually see from below. Lift the base by
 		// the weather map and shape noise per column.
-		const float baseLift = (1.0f - wm) * 0.26f + (1.0f - shape) * 0.12f;
+		// On an isolated cell that lift follows the map bump's gaussian
+		// profile: the base is lowest under the core and climbs ~500 m to the
+		// rim - an inverted cone hanging under every cumulus / storm cell
+		// (user: "clouds look like tall ice-cream cones"). Cells (cumulus types
+		// below overcast, storm cells) take a lift that saturates just inside
+		// the rim instead: a flat base that only curls up at the edge. Overcast
+		// decks keep the lumpy (1 - wm) underside.
+		const float cellBase = max(storminess, smoothstep(0.55f, 0.85f, cloudType) * (1.0f - smoothstep(0.75f, 0.95f, coverage)));
+		const float rimLift = (1.0f - sqrt(smoothstep(threshold, threshold + 0.14f, wm))) * 0.22f;
+		const float baseLift = lerp((1.0f - wm) * 0.26f, rimLift, cellBase) + (1.0f - shape) * 0.12f;
 
 		// S5 TYPE-DRIVEN HEIGHT PROFILE. The slab default grew 700 m ->
 		// ~2 km, and one fixed vertical shape can't serve both a flat
@@ -270,7 +285,12 @@
 		// instead reach a height that follows the column's fullness, so
 		// the crown traces the map bump itself - a rounded dome, tallest
 		// over the cell core, before the anvil band.
-		const float domeK = lerp(1.0f, lerp(0.55f, 1.0f, smoothstep(threshold, threshold + 0.30f, wm)), storminess);
+		// The crown height used to ramp linearly over 0.30 of the map value -
+		// nearly the whole bump - so the top traced the bump's gaussian
+		// profile: a peak, i.e. a cone 7 km tall. sqrt over a 0.14 band
+		// saturates within the cell's rim, giving a broad, flat-topped dome
+		// that only rounds off at the edge.
+		const float domeK = lerp(1.0f, lerp(0.62f, 1.0f, sqrt(smoothstep(threshold, threshold + 0.14f, wm))), storminess);
 		const float topStart = (lerp(0.22f, 0.72f, cloudType) + storminess * 0.12f) * domeK;
 		const float topEnd   = min(0.995f, lerp(0.38f, 0.98f, cloudType) + storminess * 0.03f) * domeK;
 		// Base ramp on the METRE scale (hBase), crown on the tower scale.

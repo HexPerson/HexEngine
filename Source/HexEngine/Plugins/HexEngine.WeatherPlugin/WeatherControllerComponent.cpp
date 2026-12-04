@@ -27,6 +27,14 @@ namespace HexEngine::Weather
 			}
 		}
 
+		// Core's r_particleDensity (graphics quality): the particle system already
+		// scales spawn rates by it; weather reads it to keep the haze layers' look.
+		float ParticleDensity()
+		{
+			const HVar* var = FindNamedHVar("r_particleDensity");
+			return var != nullptr ? std::clamp(var->_val.f32, 0.05f, 1.0f) : 1.0f;
+		}
+
 		void SetNamedHVarVector3(const char* name, const math::Vector3& value)
 		{
 			if (HVar* var = FindNamedHVar(name); var != nullptr)
@@ -259,9 +267,12 @@ namespace HexEngine::Weather
 			// per transition, and every rebuild prewarms so there's no visible reset.
 			const int32_t intensityBucket = static_cast<int32_t>(state.precipitationIntensity * 4.0f + 0.5f);
 			const int32_t radiusBucket = static_cast<int32_t>(state.precipitationAreaRadius / 8.0f + 0.5f);
+			// Density changes rebuild too: the haze layers' alpha is compensated for it.
+			const int32_t densityBucket = static_cast<int32_t>(ParticleDensity() * 20.0f + 0.5f);
 			return std::to_string(static_cast<int32_t>(state.precipitationType)) + ":" +
 			       std::to_string(intensityBucket) + ":" +
-			       std::to_string(radiusBucket);
+			       std::to_string(radiusBucket) + ":" +
+			       std::to_string(densityBucket);
 		}
 	}
 
@@ -1067,19 +1078,13 @@ namespace HexEngine::Weather
 		SetNamedHVarVector3("r_cloudWindDirection", state.windDirection);
 		SetNamedHVarFloat("r_cloudWindSpeed", state.windSpeed);
 
-		const float sceneFlash = std::max(0.0f, _lightningFlash);
-		const math::Vector4 flashedAmbient = state.ambientLight + math::Vector4(
-			sceneFlash * 0.045f,
-			sceneFlash * 0.052f,
-			sceneFlash * 0.068f,
-			0.0f);
-		const math::Color flashedFog = math::Color(
-			std::min(1.0f, state.fogColour.x + sceneFlash * 0.045f),
-			std::min(1.0f, state.fogColour.y + sceneFlash * 0.050f),
-			std::min(1.0f, state.fogColour.z + sceneFlash * 0.068f),
-			state.fogColour.w);
-		scene->SetAmbientLight(flashedAmbient);
-		scene->SetFogColour(flashedFog);
+		// The lightning flash is NOT added to the ambient / fog colour any more:
+		// both are global, so every room, the windowless cinema and the subway
+		// flashed with the street. The shaders apply g_weatherSurface.lightningFlash
+		// scaled by the DDGI probes' sky visibility instead (Deferred.shader,
+		// PostFog.shader - DdgiSkyOpenness).
+		scene->SetAmbientLight(state.ambientLight);
+		scene->SetFogColour(math::Color(state.fogColour.x, state.fogColour.y, state.fogColour.z, state.fogColour.w));
 
 		WeatherSurfaceParams surfaceParams;
 		surfaceParams.wetness = state.surface.wetness;
@@ -1737,8 +1742,11 @@ namespace HexEngine::Weather
 			// layers: mist hangs and churns, so a slow breathe in AND out
 			// (midpoint 0.4) reads far better than a pop. This is the layer the
 			// user singled out as jarring.
-			mist.startColor = math::Vector4(0.72f, 0.80f, 0.88f, 0.035f);
-			mist.endColor = math::Vector4(0.72f, 0.80f, 0.88f, 0.035f);
+			// Lower particle density spawns fewer puffs; raise each puff's alpha to
+			// match so the haze keeps the same overall strength.
+			const float mistAlpha = 0.035f * std::min(1.0f / ParticleDensity(), 3.0f);
+			mist.startColor = math::Vector4(0.72f, 0.80f, 0.88f, mistAlpha);
+			mist.endColor = math::Vector4(0.72f, 0.80f, 0.88f, mistAlpha);
 			mist.alphaOverLifetimeCurveMidpoint = 0.4f;
 			mist.gravity = math::Vector3(0.0f, -0.4f, 0.0f);
 			mist.drag = 4.0f;

@@ -542,6 +542,7 @@ namespace HexEngine
 		// velocity outright). Backends without the concept ignore it; the
 		// D3D11 plugin implements it.
 		virtual void SetVelocityMrtPhase(bool /*active*/) {}
+		// (SetVelocityMrtWrite - the per-draw opt-out - is declared last.)
 
 		virtual int32_t GetCurrentMSAALevel() const = 0;
 
@@ -589,6 +590,14 @@ namespace HexEngine
 		}
 		/** @brief True while the window's swap chain holds exclusive fullscreen. */
 		virtual bool IsExclusiveFullscreen(Window* window) { (void)window; return false; }
+
+		/** @brief Within the velocity-MRT phase: whether the NEXT draw writes RT4.
+		 * Set before SetBlendState. Only water owns its pixels' motion; glass and
+		 * other see-through surfaces pass false so the velocity of whatever is
+		 * behind them (an NPC walking past a shop window) survives for TAA/DLSS.
+		 * Every SetVelocityMrtPhase(true) starts with writes on. (Declared after
+		 * every other virtual: vtable layout unchanged.) */
+		virtual void SetVelocityMrtWrite(bool /*write*/) {}
 
 		/** @brief True when the swapchain is the scRGB float format (HDR output
 		 * active). Display-output shader selection keys on this; one definition

@@ -67,7 +67,11 @@ public:
 
 	virtual void EvaluateFeature(HexEngine::StreamlineFeature feature, void* cmdList) override;
 
+	virtual void SetDLSSPreset(int32_t preset) override;
+
 private:
+	void ApplyDLSSPresets();
+
 	struct ImportedFuncs
 	{
 		PFunCreateDXGIFactory _createFactory;
@@ -85,4 +89,5 @@ private:
 	sl::Extent _renderExtent;
 	sl::Extent _outputExtent;
 	sl::FrameToken* _frameToken = nullptr;
+	int32_t _dlssPreset = 0;	// 0 = DLL default, 1..7 = Preset A..G
 };

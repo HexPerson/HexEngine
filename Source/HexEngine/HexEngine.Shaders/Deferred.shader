@@ -142,6 +142,13 @@
 		if (depth <= -0.05f)
 			return 1.0f.xxx;
 
+		// Dry below-sea spaces: the subway halls and stair shafts sit under
+		// sea level inside TerrainCutout boxes (the same "dry" rule as
+		// Scene::GetViewDepthBelowWater and the water clip). Sun reaching
+		// them down a shaft is plain sunlight, not light through water.
+		if (IsInsideTerrainCutout(worldPos))
+			return 1.0f.xxx;
+
 		// Needs sun: nothing at night, soft at a grazing sun (the light barely
 		// enters the water and the net smears out).
 		const float sunUp = saturate(lightDir.y * 3.0f);
@@ -345,6 +352,11 @@
 		// legitimately exceed 1 in the filaments.
 		physicalSunColour *= CalculateCaustics(pixelPosWS.xyz, lightDir);
 
+		// Lightning only lights what can see the sky (see DdgiSkyOpenness):
+		// scales CalculatePBR's lightning lobe and the flash boost below.
+		if (g_weatherSurface.lightningFlash > 0.001f)
+			g_lightningSkyScale = DdgiSkyOpenness(pixelPosWS.xyz, normalize(pixelNormal.xyz), eyeVector, normalize(pixelNormal.xyz));
+
 		float4 pbr = CalculatePBR(
 			GBUFFER_SPECULAR,
 			g_pointSampler,
@@ -511,10 +523,11 @@
 		// a sustained brighten. Cap at 3.5x boost - any higher and HDR display
 		// modes lose the highlight headroom for the actual sun. Applied AFTER
 		// PBR + feature lobes so every shading path catches it uniformly.
-		if (g_weatherSurface.lightningFlash > 0.001f)
+		if (g_weatherSurface.lightningFlash > 0.001f && g_lightningSkyScale > 0.001f)
 		{
-			const float3 flashTint = float3(0.85f, 0.92f, 1.10f);
-			const float  flashMul  = 1.0f + g_weatherSurface.lightningFlash * 2.5f;
+			const float  flash     = g_weatherSurface.lightningFlash * g_lightningSkyScale;
+			const float3 flashTint = lerp(1.0f.xxx, float3(0.85f, 0.92f, 1.10f), saturate(g_lightningSkyScale));
+			const float  flashMul  = 1.0f + flash * 2.5f;
 			pbr.rgb *= flashTint * flashMul;
 		}
 

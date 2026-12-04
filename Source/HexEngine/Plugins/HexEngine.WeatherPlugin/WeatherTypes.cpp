@@ -352,7 +352,9 @@ namespace HexEngine::Weather
 			state.cloudAmbientStrength = 0.60f;
 			state.cloudViewAbsorption = 0.50f;
 			state.sunIntensity = 2.4f;
-			state.atmosphereDensity = 0.14f;
+			// 0.14 made every Hot sunset lemon before any mood touched it (sky
+			// (R+G)/2 / B 2.2 vs Clear's 1.9); 0.125 sits at Clear's level.
+			state.atmosphereDensity = 0.125f;
 			state.mieStrength = 1.45f;
 			state.sunHazeStrength = 1.35f;
 			// Hot: light heat haze (~3km visibility), shimmering rather
@@ -487,20 +489,26 @@ namespace HexEngine::Weather
 			static const MoodDef kMoods[] = {
 				// Standard
 				{ 1.00f, 1.00f, 1.00f,  1.00f, 1.00f, 1.00f, 1.00f,  { 1.00f, 1.00f, 1.00f }, 1.00f,  { 1.00f, 1.00f, 1.00f },  1.00f, { 1.00f, 1.00f, 1.00f },  0.00f,  0.00f,  0.00f,  0.00f },
+				// 2026-12-03 de-yellowing pass (user: "some of the weather moods are quite
+				// yellow"). Measured on HDR sunset grabs (sky (R+G)/2 / B, Clear Standard
+				// = 1.9): the atmosphere DENSITY multiplier is what turns the sunset lemon -
+				// it strips the blue out of the LUT sky (Ember x1.55 took it to 3.8, 4.8 on
+				// Hot). Mie and the sun tint barely move the sky hue. Moods now carry their
+				// colour in the orange/red sunset trims and keep density near 1.
 				// Golden: richer warm horizon + halo, warm sun and fill.
-				{ 1.70f, 0.70f, 1.60f,  1.08f, 1.00f, 1.15f, 1.20f,  { 1.05f, 0.97f, 0.88f }, 1.00f,  { 1.05f, 1.00f, 0.93f },  1.00f, { 1.05f, 1.00f, 0.92f },  0.00f, 0.10f, 0.00f, 0.00f },
-				// Ember: thick aerosol reddens the low sun (Hillaire density/Mie),
-				// hot tinted light all day, warmer denser haze.
-				{ 2.10f, 0.45f, 1.90f,  1.55f, 0.95f, 1.90f, 1.40f,  { 1.09f, 0.90f, 0.74f }, 0.90f,  { 1.08f, 0.97f, 0.86f },  1.45f, { 1.10f, 0.96f, 0.82f },  0.00f, 0.05f, 0.00f, 0.00f },
+				{ 1.45f, 0.80f, 1.35f,  1.00f, 1.00f, 1.10f, 1.15f,  { 1.04f, 0.98f, 0.91f }, 1.00f,  { 1.04f, 1.00f, 0.95f },  1.00f, { 1.04f, 1.00f, 0.94f },  0.00f, 0.10f, 0.00f, 0.00f },
+				// Ember: extra aerosol deepens the low sun to amber, hot tinted light all
+				// day, warmer denser haze.
+				{ 1.70f, 0.55f, 1.55f,  1.22f, 0.95f, 1.55f, 1.25f,  { 1.08f, 0.91f, 0.80f }, 0.92f,  { 1.06f, 0.98f, 0.90f },  1.30f, { 1.07f, 0.97f, 0.88f },  0.00f, 0.05f, 0.00f, 0.00f },
 				// Crisp: thin clean air (deep blue, sharp distance), cooler light,
 				// pink-blue dusk instead of orange.
 				{ 0.65f, 1.70f, 0.75f,  0.85f, 1.15f, 0.50f, 0.70f,  { 0.95f, 1.00f, 1.08f }, 1.05f,  { 0.93f, 0.99f, 1.09f },  0.50f, { 0.92f, 0.99f, 1.08f },  0.00f,-0.10f, 0.00f, 0.00f },
 				// Violet: strong anti-sun purple, extra streaky cirrus to hold it.
 				{ 0.80f, 2.60f, 1.40f,  1.00f, 1.10f, 0.85f, 1.00f,  { 1.03f, 0.94f, 1.02f }, 1.00f,  { 1.03f, 0.94f, 1.10f },  0.85f, { 1.02f, 0.94f, 1.08f },  0.00f, 0.25f,-0.10f, 0.00f },
 				// Hazy: milky aerosol, soft sun, lower contrast.
-				{ 0.90f, 0.65f, 1.30f,  1.20f, 0.95f, 2.00f, 1.70f,  { 1.02f, 1.00f, 0.95f }, 0.85f,  { 1.05f, 1.04f, 1.00f },  2.00f, { 1.04f, 1.03f, 1.00f },  0.00f, 0.05f, 0.00f, 0.00f },
+				{ 0.85f, 0.70f, 1.15f,  1.05f, 0.95f, 1.90f, 1.55f,  { 1.00f, 1.00f, 0.97f }, 0.85f,  { 1.03f, 1.03f, 1.01f },  1.90f, { 1.02f, 1.02f, 1.01f },  0.00f, 0.05f, 0.00f, 0.00f },
 				// Streaked: more cirrus + a few more low clouds to catch the light.
-				{ 1.20f, 1.10f, 1.25f,  1.00f, 1.00f, 1.00f, 1.00f,  { 1.00f, 1.00f, 1.00f }, 1.00f,  { 1.00f, 1.00f, 1.00f },  1.00f, { 1.00f, 1.00f, 1.00f },  0.06f,  0.35f, -0.15f, -0.05f },
+				{ 1.05f, 1.10f, 1.10f,  1.00f, 1.00f, 1.00f, 1.00f,  { 1.00f, 1.00f, 1.00f }, 1.00f,  { 1.00f, 1.00f, 1.00f },  1.00f, { 1.00f, 1.00f, 1.00f },  0.06f,  0.35f, -0.15f, -0.05f },
 			};
 			static_assert(sizeof(kMoods) / sizeof(kMoods[0]) == static_cast<size_t>(WeatherMoodId::Count), "one MoodDef per WeatherMoodId");
 			const int32_t index = std::clamp(static_cast<int32_t>(mood), 0, static_cast<int32_t>(WeatherMoodId::Count) - 1);

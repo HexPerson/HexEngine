@@ -14,6 +14,8 @@
 	AtmospherePhysical
 	// SkyViewLutParamsToUv: the fog samples the sky-view LUT directly.
 	AtmosphereCommon
+	// DdgiSkyOpenness: the lightning flash only tints fog under open sky.
+	DDGICommon
 }
 "VertexShader"
 {
@@ -230,17 +232,35 @@
 
 		// Lightning flash adds a forward-scattering bright tint to the fog
 		// colour regardless of which path computed the base colour above.
+		// Only air under open sky flashes: the more open of the two ends of the
+		// view ray (from a doorway the street outside still flashes, from
+		// inside the subway or the cinema nothing does). The CPU no longer
+		// adds the flash to the ambient / fog colour - that lit every room -
+		// so the base term here carries it (0.10 -> 0.16).
 		float lightningFlash = saturate(g_weatherSurface.lightningFlash);
 		if (lightningFlash > 0.0001f)
 		{
+			const float3 up = float3(0.0f, 1.0f, 0.0f);
+			const float openEye = DdgiSkyOpenness(g_eyePos.xyz, up, up, up);
+			const float openPixel = DdgiSkyOpenness(worldPos, up, -rayDir, up);
+			lightningFlash *= max(openEye, openPixel);
 			float3 lightningDir = normalize(g_weatherSurface.lightningBoltDirection.xyz + float3(1e-5f, 1e-5f, 1e-5f));
 			float forwardScatter = saturate(dot(rayDir, lightningDir) * 0.5f + 0.5f);
 			float3 lightningFog = float3(0.62f, 0.76f, 1.0f) * lightningFlash;
-			fogColour += lightningFog * (0.10f + 0.24f * fogFactor + 0.22f * heightFogWeight + 0.16f * forwardScatter);
+			fogColour += lightningFog * (0.16f + 0.24f * fogFactor + 0.22f * heightFogWeight + 0.16f * forwardScatter);
 		}
 
 		float3 foggedAlbedo = pixelColour.rgb * surfaceAttenuation;
 		foggedAlbedo = lerp(foggedAlbedo, fogColour, fogFactor);
+
+		// Draw distance: fade geometry into the sky over the last stretch before
+		// the far plane (r_cameraViewDistance), so a short view distance ends in
+		// haze instead of a hard cut-off line against the sky. Measured along this
+		// pixel's ray, so the fade meets the clip exactly at any view angle.
+		float4 farPosH = mul(float4(ndcXY, 1.0f, 1.0f), g_viewProjectionMatrixInverse);
+		float farRayDist = length(farPosH.xyz / max(abs(farPosH.w), 1e-5f) - g_eyePos.xyz);
+		float farFade = smoothstep(0.78f, 0.97f, fogDist / max(farRayDist, 1.0f));
+		foggedAlbedo = lerp(foggedAlbedo, farSkyColour, farFade);
 
 		// No saturate() here. This pass writes into the linear-HDR beauty RT well before
 		// bloom, auto-exposure and tonemapping, so clamping to 1.0 silently threw away all

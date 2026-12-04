@@ -376,6 +376,8 @@ void GraphicsDeviceD3D11::Destroy()
 	SAFE_RELEASE(_velocityMrtTransparencyPreserve);
 	SAFE_RELEASE(_velocityMrtMultiplicative);
 	SAFE_RELEASE(_velocityMrtTransparency);
+	for (auto*& keep : _velocityKeep)
+		SAFE_RELEASE(keep);
 	SAFE_DELETE_ARRAY(_emptyShaderResources);
 	SAFE_RELEASE(_texSamplerComparison);
 	SAFE_RELEASE(_texSamplerBiased);
@@ -1131,6 +1133,25 @@ bool GraphicsDeviceD3D11::CreateInternal()
 	// multiplicative blends would corrupt the background velocity, so slot 4
 	// must OVERWRITE while slot 0 keeps the material's blend.
 	{
+		// Each variant also gets a "keep velocity" twin: same RT0 blend, RT4
+		// write mask 0. Glass and other non-water transparents draw with it
+		// (SetVelocityMrtWrite(false)) so the motion vectors of whatever is
+		// BEHIND them survive - a pane writing its own (static) velocity told
+		// DLSS/TAA that the NPC walking past behind a shop window was still,
+		// and it ghosted. Only water owns its pixels' motion.
+		auto createKeepVelocity = [&](CD3D11_BLEND_DESC d, HexEngine::BlendState state)
+		{
+			d.IndependentBlendEnable = TRUE;
+			d.RenderTarget[4].RenderTargetWriteMask = 0;
+			_device->CreateBlendState(&d, &_velocityKeep[(int32_t)state]);
+		};
+		createKeepVelocity(CD3D11_BLEND_DESC(def), HexEngine::BlendState::Opaque);
+		createKeepVelocity(transparentDesc, HexEngine::BlendState::Subtractive);
+		createKeepVelocity(additivePreserveAlphaDesc, HexEngine::BlendState::Additive);
+		createKeepVelocity(premultipliedAlphaDesc, HexEngine::BlendState::PremultipliedAlpha);
+		createKeepVelocity(transparencyPreserveAlphaDesc, HexEngine::BlendState::TransparencyPreserveAlpha);
+		createKeepVelocity(multiplicativeDesc, HexEngine::BlendState::Multiplicative);
+
 		CD3D11_BLEND_DESC d = transparentDesc;
 		d.IndependentBlendEnable = TRUE;
 		_device->CreateBlendState(&d, &_velocityMrtSubtractive);
@@ -1163,6 +1184,7 @@ bool GraphicsDeviceD3D11::CreateInternal()
 		np.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
 		np.IndependentBlendEnable = TRUE;
 		_device->CreateBlendState(&np, &_velocityMrtTransparency);
+		createKeepVelocity(np, HexEngine::BlendState::Transparency);
 	}
 
 	D3D11_SAMPLER_DESC sampDesc;
@@ -3399,6 +3421,17 @@ void GraphicsDeviceD3D11::SetBlendState(HexEngine::BlendState state)
 
 	float blend[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 
+	// Transparent pass, draw that must not touch RT4 (glass etc.): the
+	// "keep velocity" twin. Falls through to the normal states if missing.
+	if (_velocityMrtPhase && !_velocityMrtWrite &&
+		(int32_t)state >= 0 && (int32_t)state < (int32_t)_countof(_velocityKeep) &&
+		_velocityKeep[(int32_t)state] != nullptr)
+	{
+		_deviceContext->OMSetBlendState(_velocityKeep[(int32_t)state], blend, 0xFFFFFFFF);
+		_prevRenderState._blendState = state;
+		return;
+	}
+
 	switch (state)
 	{
 	case HexEngine::BlendState::Invalid:
@@ -3467,10 +3500,20 @@ void GraphicsDeviceD3D11::SetVelocityMrtPhase(bool active)
 	if (_velocityMrtPhase == active)
 		return;
 	_velocityMrtPhase = active;
+	// Each phase starts writing velocity; draws opt out per material.
+	_velocityMrtWrite = true;
 	// Re-apply the current state so a blend set before the toggle picks up
 	// (or drops) its velocity-MRT variant.
 	if (_prevRenderState._blendState != HexEngine::BlendState::Invalid)
 		SetBlendState(_prevRenderState._blendState);
+}
+
+void GraphicsDeviceD3D11::SetVelocityMrtWrite(bool write)
+{
+	std::lock_guard<std::recursive_mutex> lock(_lock);
+	// Callers set this BEFORE SetBlendState for the draw (Scene's
+	// PrepareMeshRender), so no re-apply here.
+	_velocityMrtWrite = write;
 }
 
 int32_t GraphicsDeviceD3D11::GetCurrentMSAALevel() const

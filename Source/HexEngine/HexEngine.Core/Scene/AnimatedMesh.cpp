@@ -56,6 +56,7 @@ namespace HexEngine
 		// PrepareGpuSkin dispatches the compute pass on this entity's first draw of the
 		// frame; every later pass reuses that output.
 		_preSkinnedDraw = skeletalMeshComp != nullptr ? skeletalMeshComp->PrepareGpuSkin(this) : nullptr;
+		_hasPoseThisDraw = skeletalMeshComp != nullptr;
 
 		Mesh::UpdateConstantBuffer(entity, localTM, material, instanceId, isTransparencyPhase);
 
@@ -114,7 +115,9 @@ namespace HexEngine
 
 	uint32_t AnimatedMesh::GetAnimationObjectFlags() const
 	{
-		return _preSkinnedDraw != nullptr ? OBJECT_FLAGS_PRESKINNED : OBJECT_FLAGS_HAS_ANIMATION;
+		if (_preSkinnedDraw != nullptr)
+			return OBJECT_FLAGS_PRESKINNED;
+		return _hasPoseThisDraw ? OBJECT_FLAGS_HAS_ANIMATION : 0u;
 	}
 
 	GpuSkinSource* AnimatedMesh::GetGpuSkinSource()

@@ -150,5 +150,12 @@ namespace HexEngine
 
 		/** @brief Evaluates one Streamline feature on the current command list. */
         virtual void EvaluateFeature(StreamlineFeature feature, void* cmdList) = 0;
+
+		/**
+		 * @brief DLSS model preset for every mode: 0 = the DLSS DLL's own default
+		 * (follows the shipped DLL - Preset E on 3.7), 1..7 = Preset A..G.
+		 * Applied on the next options change, or at once if DLSS is running.
+		 */
+		virtual void SetDLSSPreset(int32_t /*preset*/) {}
 	};
 }

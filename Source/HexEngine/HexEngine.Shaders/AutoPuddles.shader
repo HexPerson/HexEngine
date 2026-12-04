@@ -259,8 +259,15 @@
 		// edge. The lower bound reaches well below the threshold (long fade-in);
 		// fwidth widens it further at distance so far edges anti-alias rather
 		// than shimmer on/off. r_autoPuddlesEdge (params defaulted) tunes width.
-		const float  aa = max(fwidth(noise) * 2.0f, 0.30f);
-		const float  mask = smoothstep(threshold - aa, threshold + aa * 0.25f, noise);
+		// The band used to be at least 0.30 wide, below a 0.55 threshold - but
+		// this two-octave value noise sits between ~0.3 and ~0.7 almost
+		// everywhere, so smoothstep(0.25, 0.63) gave EVERY road pixel a partial
+		// puddle: one uniform darken + gloss sheet, no puddles ("roads appear
+		// uniformly wet"). 0.07 keeps a soft feathered rim (the SSR gate still
+		// ramps rather than steps) while leaving the ground between puddles to
+		// the ordinary wet-surface response.
+		const float  aa = max(fwidth(noise) * 2.0f, 0.07f);
+		const float  mask = smoothstep(threshold - aa, threshold + aa * 0.5f, noise);
 		if (mask <= 0.0f)
 		{
 			o.diff = float4(0, 0, 0, 0);

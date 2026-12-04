@@ -229,6 +229,12 @@
 		return 0.0f.xxx;
 	}
 
+	// Sky openness of the pixel being shaded, for the lightning terms. The
+	// deferred sun pass sets it per pixel from the DDGI probes' sky visibility
+	// (DdgiSkyOpenness) before CalculatePBR, so a roofed room or the subway no
+	// longer flashes; passes without probe data leave it at 1 (unchanged).
+	static float g_lightningSkyScale = 1.0f;
+
 	float3 CalculateLightningSurfaceLighting(
 		float3 normal,
 		float3 positionWorld,
@@ -236,7 +242,7 @@
 		float perceptualRoughness,
 		float metallic)
 	{
-		const float lightningFlash = saturate(g_weatherSurface.lightningFlash);
+		const float lightningFlash = saturate(g_weatherSurface.lightningFlash) * g_lightningSkyScale;
 		if (lightningFlash <= 0.0001f)
 			return 0.0f.xxx;
 

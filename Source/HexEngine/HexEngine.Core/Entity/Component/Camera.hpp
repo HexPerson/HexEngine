@@ -123,6 +123,15 @@ namespace HexEngine
 		// (an active upscaler re-derives its internal size and resizes it).
 		void SetDisplaySize(int32_t width, int32_t height);
 
+		// Native (no upscaler) active main camera: make the shared renderer's
+		// buffers exactly this camera's size. SetDisplaySize does it on a size
+		// change; SceneRenderer::RenderScene calls it too, because while the
+		// editor loads a project it stops sending sizes, and the loading scene's
+		// fresh camera (created at the Scene panel's size) otherwise rendered
+		// into window-sized buffers - a broken frame until loading finished.
+		// Main thread only. Cheap when the sizes already match.
+		void SyncRendererToNativeSize();
+
 		float GetYaw();
 		float GetPitch();
 		float GetRoll();

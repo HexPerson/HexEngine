@@ -250,6 +250,8 @@ public:
 
 	virtual void SetVelocityMrtPhase(bool active) override;
 
+	virtual void SetVelocityMrtWrite(bool write) override;
+
 	virtual int32_t GetCurrentMSAALevel() const override;
 
 	virtual void SetScissorRect(const HexEngine::ScissorRect& rect) override;
@@ -353,6 +355,10 @@ private:
 	ID3D11BlendState* _velocityMrtMultiplicative = nullptr;
 	ID3D11BlendState* _velocityMrtTransparency = nullptr;
 	bool _velocityMrtPhase = false;
+	// Per-draw opt-out within the phase: false = RT4 write mask 0 (glass keeps
+	// the velocity of what is behind it). Indexed by HexEngine::BlendState.
+	bool _velocityMrtWrite = true;
+	ID3D11BlendState* _velocityKeep[8] = {};
 	//ID3D11Texture2D* _depthStencilBuffer = nullptr;
 
 	std::unordered_map<HexEngine::Window*, DeviceData> _deviceData;

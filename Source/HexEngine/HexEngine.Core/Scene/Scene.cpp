@@ -1424,6 +1424,42 @@ namespace HexEngine
 				}
 			}
 		}
+
+		if (!_screenOverlays.empty())
+		{
+			// Copy: a callback may remove itself (or add another).
+			std::vector<std::pair<const void*, std::function<void()>>> overlays;
+			{
+				std::unique_lock lock(_lock);
+				overlays = _screenOverlays;
+			}
+			for (auto& overlay : overlays)
+			{
+				if (overlay.second)
+					overlay.second();
+			}
+		}
+	}
+
+	void Scene::AddScreenOverlay(const void* owner, std::function<void()> draw)
+	{
+		std::unique_lock lock(_lock);
+		for (auto& overlay : _screenOverlays)
+		{
+			if (overlay.first == owner)
+			{
+				overlay.second = std::move(draw);
+				return;
+			}
+		}
+		_screenOverlays.emplace_back(owner, std::move(draw));
+	}
+
+	void Scene::RemoveScreenOverlay(const void* owner)
+	{
+		std::unique_lock lock(_lock);
+		_screenOverlays.erase(std::remove_if(_screenOverlays.begin(), _screenOverlays.end(),
+			[owner](const auto& overlay) { return overlay.first == owner; }), _screenOverlays.end());
 	}
 
 	void Scene::ForceRebuildPVS()
@@ -2253,6 +2289,12 @@ namespace HexEngine
 				: material->GetDepthState();
 
 			material->SaveRenderState();
+			// Transparent pass with the velocity RT bound (r_transparentVelocity):
+			// only water writes motion vectors. Glass writing its own static
+			// velocity hid the motion of NPCs walking behind it, so DLSS/TAA
+			// smeared them. Must precede SetBlendState (picks the blend variant).
+			if (isTransparency)
+				graphicsDevice->SetVelocityMrtWrite(isWaterMaterial);
 			graphicsDevice->SetBlendState(effectiveBlendState);
 			graphicsDevice->SetDepthBufferState(effectiveDepthState);
 			// Water is DOUBLE-SIDED (underwater S2): with back-face culling the
@@ -3569,6 +3611,16 @@ namespace HexEngine
 		const math::Ray ray(eye, math::Vector3(0.0f, 1.0f, 0.0f));
 		if (PhysUtils::RayCast(ray, depth + 0.5f, LAYERMASK(Layer::StaticGeometry) | LAYERMASK(Layer::DynamicGeometry), &hit))
 			return -depth;
+		// Inside a TerrainCutout the water plane is cut away, so it is dry there
+		// too: an open stairwell or cutting below sea level has no roof for the
+		// ray to hit (the subway stair shafts drew the underwater post and
+		// muffled audio all the way down). 0.5 m of slack so a lens at the box
+		// wall doesn't flicker.
+		std::vector<TerrainCutoutBox> cutouts;
+		const_cast<Scene*>(this)->GatherTerrainCutouts(cutouts);
+		for (const auto& box : cutouts)
+			if (box.Contains(eye, 0.5f))
+				return -depth;
 		return depth;
 	}
 

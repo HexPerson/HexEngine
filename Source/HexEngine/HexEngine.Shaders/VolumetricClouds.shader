@@ -305,7 +305,7 @@
 		// the global coverage + type bias).
 		const float stormPotential = CloudStormSky();
 		const float3 boundsMax = float3(g_cloudBoundsMax.x,
-			min(g_cloudBoundsMax.y, g_cloudBoundsMin.y + lerp(2050.0f, max(2050.0f, g_cloudBoundsMax.y - g_cloudBoundsMin.y), stormPotential)),
+			min(g_cloudBoundsMax.y, g_cloudBoundsMin.y + lerp(2050.0f, clamp(g_cloudBoundsMax.y - g_cloudBoundsMin.y, 2050.0f, 4600.0f), stormPotential)), // 4600 = CloudCommon kStormDepth
 			g_cloudBoundsMax.z);
 		const float3 eyePos = g_eyePos.xyz;
 		const float3 rayDir = GetWorldRay(uv);

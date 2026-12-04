@@ -43,7 +43,13 @@ namespace HexEngine
 	HVar r_ddgiCascadeBlend("r_ddgiCascadeBlend", "Cross-fade band between cascades (probes)", 2.0f, 0.5f, 8.0f);
 	HVar r_ddgiRelocate("r_ddgiRelocate", "Move probes out of geometry / away from surfaces", true, false, true);
 	HVar r_ddgiClassify("r_ddgiClassify", "Disable probes stuck inside geometry", true, false, true);
-	HVar r_ddgiMaxLights("r_ddgiMaxLights", "Local lights shaded at probe ray hits (nearest to camera)", 32, 0, 128);
+	// 32 was far too few for the city: Whereabouts has ~930 GI-injected lights, most
+	// of them room lights, so the 32 nearest the camera were used up by the rooms of
+	// the block you stand in and street / shop lights never bounced (user: "lights
+	// don't appear to be emitting into GI"; +35% night-street brightness from local
+	// lights at 32, a further +6% at 128). The per-hit loop rejects out-of-range
+	// lights with one distance test before any shadow ray, so the budget is cheap.
+	HVar r_ddgiMaxLights("r_ddgiMaxLights", "Local lights shaded at probe ray hits (nearest to camera)", 128, 0, 512);
 	HVar r_ddgiRayLength("r_ddgiRayLength", "Probe ray length in probe spacings (capped at 200 m)", 40.0f, 4.0f, 200.0f);
 	HVar r_ddgiGroundPlane("r_ddgiGroundPlane", "Probe rays that miss downward hit a plane at the local terrain height (the voxel terrain is not in the BVH)", true, false, true);
 	HVar r_ddgiGroundAlbedo("r_ddgiGroundAlbedo", "Ground-plane albedo luminance (greenish-grey tint)", 0.20f, 0.0f, 1.0f);
@@ -895,12 +901,12 @@ namespace HexEngine
 		ctx->CSSetConstantBuffers(8, 1, &nullCb);
 	}
 
-	void DDGI::BindForReflectionPS() const
+	void DDGI::BindForReflectionPS(bool asInactive) const
 	{
 		if (g_pEnv == nullptr || g_pEnv->_graphicsDevice == nullptr || g_pEnv->_graphicsDevice->GetBackend() != GraphicsBackend::D3D11)
 			return;
 		auto* ctx = Ctx();
-		if (!IsActive() || _constantBuffer == nullptr)
+		if (asInactive || !IsActive() || _constantBuffer == nullptr)
 		{
 			ID3D11Buffer* nullCb = nullptr;
 			ctx->PSSetConstantBuffers(8, 1, &nullCb);

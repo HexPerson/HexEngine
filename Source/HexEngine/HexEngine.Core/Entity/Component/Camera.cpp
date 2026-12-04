@@ -194,6 +194,16 @@ namespace HexEngine
 			// internal size from this viewport and resizes the renderer itself.
 			SetViewport(math::Viewport(0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f));
 		}
+		SyncRendererToNativeSize();
+	}
+
+	void Camera::SyncRendererToNativeSize()
+	{
+		const int32_t width = (int32_t)_viewport.width;
+		const int32_t height = (int32_t)_viewport.height;
+		if (width <= 0 || height <= 0)
+			return;
+
 		// Our upscaler is about to re-derive its internal size and resize the
 		// renderer itself (next Update), or already holds it at that size.
 		if (_dlssValueChanged || _fsrValueChanged || g_pEnv->_sceneRenderer == nullptr)

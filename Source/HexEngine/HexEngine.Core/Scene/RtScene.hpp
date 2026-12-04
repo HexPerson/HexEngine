@@ -172,6 +172,13 @@ namespace HexEngine
 		// surface moves away from the static BVH copy, so short-range queries
 		// (RTAO) must not treat the BVH copy as an occluder.
 		static constexpr uint32_t kInstanceWindSway = 1u;
+		// A mover (vehicle, transient spawn, anything moving right now). DDGI's
+		// probe rays skip these: a car parked over or beside a probe classified
+		// it as inside geometry / relocated it and blended black back-face hits
+		// into its history, which then lingered for seconds - dark blotches that
+		// followed traffic and popped as probes recovered. Movers still RECEIVE
+		// GI, and per-pixel queries (RTAO, SSR) still see them.
+		static constexpr uint32_t kInstanceDynamic = 2u;
 
 		// Emission of a material in the bake's terms (see ResolveEmissive):
 		//   e(night, T) = T * (texDay + texNight * night) + conDay + conNight * night

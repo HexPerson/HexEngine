@@ -208,6 +208,7 @@ namespace HexEngine
 	HVar r_rtBlasBudget("r_rtBlasBudget", "Max triangles of new BLAS built per frame (spreads first-load cost)", 400000, 1000, 50000000);
 	HVar r_rtDynamic("r_rtDynamic", "Include moving / dynamic-layer meshes (vehicles, props) in the ray tracing scene; their transforms are refit every frame", true, false, true);
 	HVar r_rtRespectGiExclude("r_rtRespectGiExclude", "Skip meshes flagged ExcludeFromGI in the ray tracing scene (off: the flag only stops movers from triggering rebuilds)", false, false, true);
+	HVar r_rtTagDynamic("r_rtTagDynamic", "Tag movers (vehicles, transient spawns, moving meshes) so DDGI probe rays skip them (off: probes trace them like static geometry). Applies at the next instance rebuild", true, false, true);
 	HVar r_rtRebuildSeconds("r_rtRebuildSeconds", "Full instance-tree rebuild interval (picks up spawned / despawned meshes); transforms refit every frame in between", 2.0f, 0.1f, 60.0f);
 	// Emissive bake (per triangle, read by DDGI probe rays, SSR traced hits
 	// and r_rtDebug 5). Changing any of these rebakes every BLAS.
@@ -986,6 +987,15 @@ namespace HexEngine
 			li.transformVersion = entity->GetTransformVersion();
 			li.blas = &entry;
 			li.flags = (material != nullptr && material->_properties.windSwayParams.w > 0.5f) ? kInstanceWindSway : 0u;
+			// Movers: authored "moving/transient" (vehicle prefabs), moving right
+			// now, the dynamic layer, or a runtime spawn the city sim keeps out
+			// of GI (traffic, parked and transit vehicles: DoNotSave + the voxel
+			// exclude; authored traffic signals share the voxel flag but are
+			// saved scene geometry, so they stay static).
+			if (r_rtTagDynamic._val.b &&
+				(smc->GetExcludeFromGIAuthored() || smc->IsGiMotionExcluded() || layer == Layer::DynamicGeometry ||
+				 (smc->GetExcludeFromVoxelGI() && entity->HasFlag(EntityFlags::DoNotSave))))
+				li.flags |= kInstanceDynamic;
 			live.push_back(li);
 			worlds.push_back(entity->GetWorldTM());
 		}

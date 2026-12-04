@@ -85,6 +85,11 @@
 	float4 ShaderMain(UIPixelInput input) : SV_Target
 	{
 		float4 colour = shaderTexture.Sample(PointSampler, input.texcoord);
+		// Lit previews (icons) have no ColourGrade pass to expose them: the
+		// CPU puts r_previewExposure in g_exposureParams.w for those only (0
+		// everywhere else - the post chain's input is already exposed).
+		if (g_exposureParams.w > 0.0f)
+			colour.rgb *= g_exposureParams.w;
 		float3 mapped = ApplyTonemap(colour.rgb, (int)g_tonemapOperator);
 		mapped = pow(mapped, kInvGamma);
 		mapped = ApplyColourLut(mapped);

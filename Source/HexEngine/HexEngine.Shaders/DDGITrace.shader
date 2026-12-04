@@ -58,7 +58,7 @@
 		const float legacyLuma = dot(legacy, float3(0.2126f, 0.7152f, 0.0722f));
 		const float physicalLuma = max(dot(physical, float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
 		physical *= legacyLuma / physicalLuma;
-		if (RtOccluded(pos + n * 0.02f, toSun, 1e4f))
+		if (RtOccludedSkipFlags(pos + n * 0.02f, toSun, 1e4f, 0u, kRtInstanceDynamic))
 			return 0.0f.xxx;
 		return physical * ndotl * g_globalLight.x * g_ddgiParams1.w;
 	}
@@ -100,7 +100,7 @@
 				continue;
 			// params.w = the light's fixture key: its own lamp shade / bulb
 			// mesh must not shadow it (DDGI.cpp FixtureKey).
-			if (RtOccludedSkip(pos + n * 0.02f, toLight, d - 0.05f, asuint(light.params.w)))
+			if (RtOccludedSkipFlags(pos + n * 0.02f, toLight, d - 0.05f, asuint(light.params.w), kRtInstanceDynamic))
 				continue;
 			sum += light.colourIntensity.rgb * ndotl * atten;
 		}
@@ -129,7 +129,11 @@
 		const float3 dir = DdgiRayDirection(rayIndex);
 		const float maxDist = g_ddgiCascade[cascade].spacing.y;
 
-		const RtHit hit = RtTrace(origin, dir, maxDist, false);
+		// Movers (kRtInstanceDynamic) are skipped by every probe ray - this one
+		// and the shadow rays above. A car over or beside a probe otherwise
+		// counted as "inside geometry" (back faces), deactivated / relocated it
+		// and blended black into its history: dark blotches trailing traffic.
+		const RtHit hit = RtTraceSkipFlags(origin, dir, maxDist, false, 0u, kRtInstanceDynamic);
 		if (hit.instance == 0xffffffffu)
 		{
 			// Ground-plane stand-in: the voxel terrain renders from GPU-only
